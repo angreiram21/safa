@@ -1256,7 +1256,8 @@ bool process_outer_event(
                     startup.required_primitive_channels,
                     config.origin_mode,
                     config.pair_slicing,
-                    frame_consumer
+                    frame_consumer,
+                    config.identical_pair_ordering
                 );
 
             hbt::accumulate_pair_processing_result(

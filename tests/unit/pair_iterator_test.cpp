@@ -193,6 +193,85 @@ bool verify_identical_pair_membership() {
 }
 
 /**
+ * @brief Verify both ordered orientations and exclusion of self-pairs.
+ */
+bool verify_ordered_identical_pairs() {
+    for (const std::size_t multiplicity : {0U, 1U, 2U, 4U}) {
+        hbt::EventBuffers buffers;
+        for (std::size_t i = 0; i < multiplicity; ++i) {
+            buffers.add(make_particle(
+                hbt::SpeciesId::PiPlus, static_cast<double>(i + 1U)
+            ));
+        }
+
+        std::vector<MarkerPair> actual;
+        const hbt::PairCountSummary summary = hbt::for_each_pair(
+            buffers,
+            {hbt::PrimitiveChannelId::PiPlusPiPlus},
+            [&actual](std::size_t, hbt::PrimitiveChannelId,
+                      const hbt::Particle& first,
+                      const hbt::Particle& second) {
+                actual.push_back({first.position.x0, second.position.x0});
+            },
+            hbt::IdenticalPairOrdering::Ordered
+        );
+
+        const std::uint64_t expected_count =
+            static_cast<std::uint64_t>(multiplicity) *
+            static_cast<std::uint64_t>(multiplicity == 0U ? 0U : multiplicity - 1U);
+        if (summary.channels.size() != 1U ||
+            summary.channels[0].pair_count != expected_count ||
+            actual.size() != expected_count) {
+            return fail("ordered identical count is incorrect");
+        }
+
+        std::vector<MarkerPair> expected;
+        for (std::size_t i = 0; i < multiplicity; ++i) {
+            for (std::size_t j = 0; j < multiplicity; ++j) {
+                if (i != j) {
+                    expected.push_back({
+                        static_cast<double>(i + 1U),
+                        static_cast<double>(j + 1U)
+                    });
+                }
+            }
+        }
+        for (std::size_t k = 0; k < expected.size(); ++k) {
+            if (actual[k].marker_a != expected[k].marker_a ||
+                actual[k].marker_b != expected[k].marker_b) {
+                return fail("ordered identical pair membership is incorrect");
+            }
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Verify nonidentical pairs ignore the identical-pair ordering switch.
+ */
+bool verify_ordered_nonidentical_unchanged() {
+    hbt::EventBuffers buffers;
+    buffers.add(make_particle(hbt::SpeciesId::KMinus, 1.0));
+    buffers.add(make_particle(hbt::SpeciesId::KMinus, 2.0));
+    buffers.add(make_particle(hbt::SpeciesId::Proton, 10.0));
+    std::vector<MarkerPair> actual;
+    const hbt::PairCountSummary summary = hbt::for_each_pair(
+        buffers,
+        {hbt::PrimitiveChannelId::KMinusProton},
+        [&actual](std::size_t, hbt::PrimitiveChannelId,
+                  const hbt::Particle& a, const hbt::Particle& b) {
+            actual.push_back({a.position.x0, b.position.x0});
+        },
+        hbt::IdenticalPairOrdering::Ordered
+    );
+    return summary.channels.size() == 1U &&
+           summary.channels[0].pair_count == 2U &&
+           actual.size() == 2U &&
+           actual[0].marker_a == 1.0 && actual[0].marker_b == 10.0 &&
+           actual[1].marker_a == 2.0 && actual[1].marker_b == 10.0;
+}
+
+/**
  * @brief Compare marker pairs lexicographically for deterministic set checks.
  * @param left First marker pair.
  * @param right Second marker pair.
@@ -465,6 +544,8 @@ int main() {
     success = verify_empty_channel_list() && success;
     success = verify_identical_pair_counts() && success;
     success = verify_identical_pair_membership() && success;
+    success = verify_ordered_identical_pairs() && success;
+    success = verify_ordered_nonidentical_unchanged() && success;
     success = verify_cross_species_product_and_roles() && success;
     success = verify_cross_species_empty_side() && success;
     success = verify_multiple_channel_summary_order() && success;

@@ -61,7 +61,8 @@ namespace {
      *
      * @param node YAML node to validate.
      * @param context Human-readable mapping description for error messages.
-     * @param expected_keys Exact keys permitted in the mapping.
+     * @param expected_keys Required keys.
+     * @param optional_keys Additional permitted keys, not required.
      *
      * @return Validated mapping from key text to YAML value nodes.
      *
@@ -72,7 +73,8 @@ namespace {
     std::map<std::string, YAML::Node> extract_exact_mapping(
         const YAML::Node& node,
         std::string_view context,
-        std::initializer_list<std::string_view> expected_keys
+        std::initializer_list<std::string_view> expected_keys,
+        std::initializer_list<std::string_view> optional_keys = {}
     ) {
         if (!node.IsMap()) {
             throw std::runtime_error(
@@ -99,7 +101,9 @@ namespace {
                 std::string_view{key}
             );
 
-            if (expected_iterator == expected_keys.end()) {
+            if (expected_iterator == expected_keys.end() &&
+                std::find(optional_keys.begin(), optional_keys.end(),
+                          std::string_view{key}) == optional_keys.end()) {
                 throw std::runtime_error(
                     std::string(context) +
                     " contains unknown key '" +
@@ -906,6 +910,28 @@ namespace {
         );
     }
 
+    /**
+     * @brief Parse optional pair ordering for identical particles only.
+     * @throws std::runtime_error If the value is not a scalar.
+     * @throws std::invalid_argument If the token is not unique or ordered.
+     */
+    IdenticalPairOrdering parse_identical_pair_ordering(
+        const YAML::Node& node
+    ) {
+        const std::string value =
+            extract_scalar(node, "identical_pair_ordering");
+        if (value == "unique") {
+            return IdenticalPairOrdering::Unique;
+        }
+        if (value == "ordered") {
+            return IdenticalPairOrdering::Ordered;
+        }
+        throw std::invalid_argument(
+            "invalid identical_pair_ordering '" + value +
+            "': expected unique or ordered"
+        );
+    }
+
 }  // namespace
 
 /*
@@ -931,7 +957,8 @@ HBTConfig load_hbt_config(
                 "hbt_histograms",
                 "hbt_origin_mode",
                 "hbt_fit_estimator"
-            }
+            },
+            {"identical_pair_ordering"}
         );
 
     const std::string enabled_channels =
@@ -939,6 +966,12 @@ HBTConfig load_hbt_config(
             root_entries.at("hbt_enabled_channels"),
             "hbt_enabled_channels"
         );
+
+    const auto ordering_entry = root_entries.find("identical_pair_ordering");
+    const IdenticalPairOrdering ordering =
+        ordering_entry == root_entries.end()
+            ? IdenticalPairOrdering::Unique
+            : parse_identical_pair_ordering(ordering_entry->second);
 
     return HBTConfig{
         parse_hbt_enabled_channels(enabled_channels),
@@ -956,7 +989,8 @@ HBTConfig load_hbt_config(
         ),
         parse_fit_estimator_mode(
             root_entries.at("hbt_fit_estimator")
-        )
+        ),
+        ordering
     };
 }
 

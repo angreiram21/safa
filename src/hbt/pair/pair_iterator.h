@@ -8,6 +8,7 @@
 
 #include "hbt/channels/channel_catalog.h"
 #include "hbt/event/event_buffers.h"
+#include "hbt/pair/identical_pair_ordering.h"
 #include "hbt/pair/pair_count_summary.h"
 
 #include <cstddef>
@@ -60,12 +61,13 @@ inline std::vector<const PrimitiveChannel*> resolve_pair_iterator_channels(
  * @param buffers Accepted particles from exactly one current subevent.
  * @param required_channels Unique primitive channels to process, preserving
  *        output order.
- * @param consumer Callable invoked once for every physical particle pair.
+ * @param consumer Callable invoked for each selected pair orientation.
+ * @param identical_pair_ordering Ordering mode for identical species only.
  * @return Pair counts for every requested channel, preserving channel order.
  * @throws std::invalid_argument If a channel identifier is invalid or repeated.
  *
- * Identical-species channels produce each unordered pair exactly once using
- * indices i < j. Cross-species channels produce the complete Cartesian product
+ * Identical-species channels produce either unordered pairs (i < j) or both
+ * orientations (i != j). Cross-species channels produce the Cartesian product
  * while preserving the canonical species-A/species-B roles from the channel
  * catalogue. Empty buffers and channels with too few particles are valid and
  * produce a zero count.
@@ -79,7 +81,8 @@ template <typename PairConsumer>
 PairCountSummary for_each_pair(
     const EventBuffers& buffers,
     const std::vector<PrimitiveChannelId>& required_channels,
-    PairConsumer&& consumer
+    PairConsumer&& consumer,
+    IdenticalPairOrdering identical_pair_ordering = IdenticalPairOrdering::Unique
 ) {
     const std::vector<const PrimitiveChannel*> definitions =
         detail::resolve_pair_iterator_channels(required_channels);
@@ -100,7 +103,13 @@ PairCountSummary for_each_pair(
 
         if (definition.species_a == definition.species_b) {
             for (std::size_t i = 0; i < particles_a.size(); ++i) {
-                for (std::size_t j = i + 1; j < particles_a.size(); ++j) {
+                const std::size_t first_j =
+                    identical_pair_ordering == IdenticalPairOrdering::Ordered
+                        ? 0U : i + 1U;
+                for (std::size_t j = first_j; j < particles_a.size(); ++j) {
+                    if (i == j) {
+                        continue;
+                    }
                     consumer(
                         channel_index,
                         channel,

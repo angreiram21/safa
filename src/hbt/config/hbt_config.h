@@ -13,6 +13,7 @@
 #define HBT_CONFIG_HBT_CONFIG_H
 
 #include "hbt/selection/hbt_selection.h"
+#include "hbt/pair/identical_pair_ordering.h"
 
 #include <cstddef>
 #include <vector>
@@ -250,8 +251,8 @@ namespace hbt {
      * fit_estimator_mode stores which independent statistical estimator fits
      * are executed.
      *
-     * All six members are required scientific state. No implicit scientific
-     * defaults are provided.
+     * The identical-pair ordering defaults to Unique to preserve the
+     * behavior of configurations written before this option existed.
      */
     struct HBTConfig {
         /// Resolved configured analysis products and primitive channels.
@@ -266,6 +267,9 @@ namespace hbt {
         OriginMode origin_mode;
         /// Requested statistical estimator set for Gaussian and mixed fits.
         FitEstimatorMode fit_estimator_mode;
+        /// Identical-particle pair iteration policy (legacy default: Unique).
+        IdenticalPairOrdering identical_pair_ordering =
+            IdenticalPairOrdering::Unique;
     };
 
 }  // namespace hbt

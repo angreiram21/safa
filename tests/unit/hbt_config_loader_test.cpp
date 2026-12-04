@@ -812,6 +812,93 @@ namespace {
     }
 
     /**
+     * @brief Verify identical-pair ordering defaults and accepted tokens.
+     */
+    bool verify_identical_pair_ordering() {
+        struct Case {
+            const char* token;
+            hbt::IdenticalPairOrdering expected;
+            const char* filename;
+        };
+        const Case cases[]{
+            {"unique", hbt::IdenticalPairOrdering::Unique,
+             "hbt_config_loader_test_identical_unique.yaml"},
+            {"ordered", hbt::IdenticalPairOrdering::Ordered,
+             "hbt_config_loader_test_identical_ordered.yaml"}
+        };
+
+        const std::filesystem::path legacy_path =
+            "hbt_config_loader_test_identical_legacy.yaml";
+        remove_test_file(legacy_path);
+        if (!write_test_file(legacy_path, make_valid_config())) {
+            return false;
+        }
+        try {
+            const hbt::HBTConfig legacy = hbt::load_hbt_config(legacy_path);
+            remove_test_file(legacy_path);
+            if (legacy.identical_pair_ordering !=
+                hbt::IdenticalPairOrdering::Unique) {
+                std::cerr << "hbt_config_loader_test: default pair ordering "
+                             "is not unique.\n";
+                return false;
+            }
+        } catch (const std::exception& e) {
+            remove_test_file(legacy_path);
+            std::cerr << "hbt_config_loader_test: legacy pair ordering: "
+                      << e.what() << ".\n";
+            return false;
+        }
+
+        for (const Case& test_case : cases) {
+            const std::filesystem::path path = test_case.filename;
+            remove_test_file(path);
+            const std::string contents = make_valid_config() +
+                "identical_pair_ordering: \"" + test_case.token + "\"\n";
+            if (!write_test_file(path, contents)) {
+                return false;
+            }
+            try {
+                const hbt::HBTConfig config = hbt::load_hbt_config(path);
+                remove_test_file(path);
+                if (config.identical_pair_ordering != test_case.expected) {
+                    std::cerr << "hbt_config_loader_test: wrong identical-pair "
+                                 "ordering for " << test_case.token << ".\n";
+                    return false;
+                }
+            } catch (const std::exception& e) {
+                remove_test_file(path);
+                std::cerr << "hbt_config_loader_test: ordering token: "
+                          << e.what() << ".\n";
+                return false;
+            }
+        }
+
+        if (!verify_invalid_argument(
+                "unknown identical-pair ordering",
+                "hbt_config_loader_test_identical_invalid.yaml",
+                make_valid_config() +
+                    "identical_pair_ordering: \"invalid\"\n")) {
+            return false;
+        }
+        if (!verify_runtime_error(
+                "non-scalar identical-pair ordering",
+                "hbt_config_loader_test_identical_non_scalar.yaml",
+                make_valid_config() +
+                    "identical_pair_ordering: [unique, ordered]\n")) {
+            return false;
+        }
+        if (!verify_runtime_error(
+                "duplicate identical-pair ordering",
+                "hbt_config_loader_test_identical_duplicate.yaml",
+                make_valid_config() +
+                    "identical_pair_ordering: \"unique\"\n"
+                    "identical_pair_ordering: \"ordered\"\n")) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
      * @brief Verify that unquoted enabled-channel scalars remain valid YAML.
      *
      * @return true when the unquoted scalar resolves successfully.
@@ -1528,6 +1615,10 @@ int main() {
     }
 
     if (!verify_fit_estimator_tokens()) {
+        success = false;
+    }
+
+    if (!verify_identical_pair_ordering()) {
         success = false;
     }
 

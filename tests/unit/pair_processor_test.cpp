@@ -232,6 +232,57 @@ hbt::PairOriginRouteCountSummary make_zero_route_counts(
 }
 
 /**
+ * @brief Verify ordered identical pairs traverse ordinary pair processing.
+ */
+bool verify_ordered_pair_processing() {
+    const std::vector<hbt::PrimitiveChannelId> channels{
+        hbt::PrimitiveChannelId::ProtonProton
+    };
+    hbt::EventBuffers buffers;
+    hbt::Particle first = make_particle(
+        hbt::SpeciesId::Proton, 0.5, 0.0, 0.938, 2212, 1);
+    hbt::Particle second = make_particle(
+        hbt::SpeciesId::Proton, -0.1, 0.0, 0.938, 2212, 1);
+    first.position.x0 = 5.0;
+    second.position.x0 = 1.0;
+    buffers.add(first);
+    buffers.add(second);
+
+    class RecordingConsumer final : public hbt::PairFrameConsumer {
+    public:
+        std::vector<double> lab_times;
+
+        void consume(const hbt::PairFrameRouteContext&,
+                     const hbt::PairKinematics&,
+                     const hbt::PairFrameObservables& observables) override {
+            lab_times.push_back(observables.delta_t_lab_fm);
+        }
+    };
+    RecordingConsumer frame_consumer;
+    const auto ordered = hbt::process_subevent_pairs(
+        1U, 1, buffers, channels, hbt::OriginMode::All,
+        disabled_slicing(), frame_consumer, hbt::IdenticalPairOrdering::Ordered
+    );
+    const auto unique = hbt::process_subevent_pairs(
+        1U, 1, buffers, channels, hbt::OriginMode::All,
+        disabled_slicing(), frame_consumer, hbt::IdenticalPairOrdering::Unique
+    );
+    if (ordered.summary.pair_counts.channels[0].pair_count != 2U ||
+        ordered.summary.valid_pair_counts.channels[0].pair_count != 2U ||
+        ordered.summary.origin_route_counts.routed_PRD
+                .channels[0].pair_count != 2U ||
+        unique.summary.pair_counts.channels[0].pair_count != 1U ||
+        unique.summary.valid_pair_counts.channels[0].pair_count != 1U ||
+        frame_consumer.lab_times.size() != 3U ||
+        frame_consumer.lab_times[0] != 4.0 ||
+        frame_consumer.lab_times[1] != -4.0 ||
+        frame_consumer.lab_times[2] != 4.0) {
+        return fail("ordered pair processing counts are incorrect");
+    }
+    return true;
+}
+
+/**
  * @brief Verify formed pairs are exactly partitioned into valid and rejected.
  * @return true when counts, reasons, ordinals, and snapshots are exact.
  */
@@ -1139,6 +1190,7 @@ bool verify_origin_mode_mismatch_is_structural_failure() {
 int main() {
     bool success = true;
     success = verify_local_processing_and_rejection_reporting() && success;
+    success = verify_ordered_pair_processing() && success;
     success = verify_run_total_accumulation() && success;
     success = verify_inconsistent_partition_is_structural_failure() && success;
     success =

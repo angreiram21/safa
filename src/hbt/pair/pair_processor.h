@@ -35,14 +35,15 @@ struct PairSubeventProcessingResult {
  * @param origin_mode Configured nested origin-routing mode.
  * @param pair_slicing Validated kT/mT slicing configuration.
  * @param frame_consumer Immediate downstream frame-observable consumer.
+ * @param identical_pair_ordering Ordering mode for identical species only.
  * @return Local pair counts, origin/slice routes, and rejection records.
  * @throws std::invalid_argument If channels or origin_mode are invalid.
  * @throws std::overflow_error If a local policy counter would overflow.
  * @throws std::logic_error If pair accounting or origin routing is
  *         inconsistent.
  *
- * Every physical pair is formed exactly once by for_each_pair(). PairKinematics
- * is calculated exactly once for that pair. Non-finite kT or mT retains the
+ * Each requested pair orientation is delivered by for_each_pair(). PairKinematics
+ * is calculated exactly once for that orientation. Non-finite kT or mT retains the
  * pair in formed accounting and records one recoverable rejection. Otherwise
  * origin routing is resolved once and kinetic slicing at most once. Frame
  * observables are calculated exactly once when the frame gate is active and
@@ -59,7 +60,8 @@ struct PairSubeventProcessingResult {
     const std::vector<PrimitiveChannelId>& required_channels,
     OriginMode origin_mode,
     const PairSlicingConfig& pair_slicing,
-    PairFrameConsumer& frame_consumer
+    PairFrameConsumer& frame_consumer,
+    IdenticalPairOrdering identical_pair_ordering = IdenticalPairOrdering::Unique
 );
 
 /**

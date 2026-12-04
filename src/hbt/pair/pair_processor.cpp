@@ -597,7 +597,8 @@ PairSubeventProcessingResult process_subevent_pairs(
     const std::vector<PrimitiveChannelId>& required_channels,
     OriginMode origin_mode,
     const PairSlicingConfig& pair_slicing,
-    PairFrameConsumer& frame_consumer
+    PairFrameConsumer& frame_consumer,
+    IdenticalPairOrdering identical_pair_ordering
 ) {
     PairCountSummary valid_counts =
         make_zero_pair_count_summary(required_channels);
@@ -751,7 +752,8 @@ PairSubeventProcessingResult process_subevent_pairs(
                     observables.value()
                 );
             }
-        }
+        },
+        identical_pair_ordering
     );
 
     require_pair_count_partition(

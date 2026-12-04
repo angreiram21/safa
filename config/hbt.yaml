@@ -37,6 +37,13 @@ hbt_particle_acceptance:
       pt_min_gev: 0.3
       pt_max_gev: 10000.0
 
+# Pair ordering for identical particles only.
+# "unique": process each pair once (i < j). Default.
+# "ordered": process both orientations (i != j).
+# Self-pairs (i == j) are always excluded.
+# Pair formation occurs after particle shuffling.
+identical_pair_ordering: "unique"
+
 # Pair-level slicing. Each enabled axis requires at least two consecutive
 # bin edges in GeV. Disabled axes may retain validated production binning.
 # Slices use half-open intervals [edge_i, edge_(i+1)).
