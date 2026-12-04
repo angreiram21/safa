@@ -932,6 +932,45 @@ namespace {
         );
     }
 
+    /**
+     * @brief Read the mandatory k* enable switch and optional upper bound.
+     *
+     * When disabled the bound is intentionally ignored and not validated.
+     */
+    KstarCutConfig parse_kstar_cut(
+        const std::map<std::string, YAML::Node>& entries
+    ) {
+        const std::string enabled_text = extract_scalar(
+            entries.at("kstar_cut_enabled"), "kstar_cut_enabled"
+        );
+        if (enabled_text != "true" && enabled_text != "false") {
+            throw std::runtime_error(
+                "HBT configuration kstar_cut_enabled must be true or false"
+            );
+        }
+        const bool enabled = enabled_text == "true";
+        if (!enabled) {
+            return {false, 0.0};
+        }
+        const auto maximum = entries.find("kstar_max_gev");
+        if (maximum == entries.end()) {
+            throw std::runtime_error(
+                "HBT configuration is missing kstar_max_gev while "
+                "kstar_cut_enabled is true"
+            );
+        }
+        const double value = parse_finite_double(
+            maximum->second,
+            "kstar_max_gev"
+        );
+        if (!(value > 0.0)) {
+            throw std::invalid_argument(
+                "HBT configuration kstar_max_gev must be positive"
+            );
+        }
+        return {true, value};
+    }
+
 }  // namespace
 
 /*
@@ -956,9 +995,10 @@ HBTConfig load_hbt_config(
                 "hbt_pair_slicing",
                 "hbt_histograms",
                 "hbt_origin_mode",
-                "hbt_fit_estimator"
+                "hbt_fit_estimator",
+                "kstar_cut_enabled"
             },
-            {"identical_pair_ordering"}
+            {"identical_pair_ordering", "kstar_max_gev"}
         );
 
     const std::string enabled_channels =
@@ -990,7 +1030,8 @@ HBTConfig load_hbt_config(
         parse_fit_estimator_mode(
             root_entries.at("hbt_fit_estimator")
         ),
-        ordering
+        ordering,
+        parse_kstar_cut(root_entries)
     };
 }
 

@@ -1187,8 +1187,95 @@ bool verify_origin_mode_mismatch_is_structural_failure() {
  * @brief Run the complete pair-processor unit-test collection.
  * @return EXIT_SUCCESS when every test passes, otherwise EXIT_FAILURE.
  */
+bool verify_kstar_cut_pair_processing_and_accounting() {
+    const std::vector<hbt::PrimitiveChannelId> channels{
+        hbt::PrimitiveChannelId::PiPlusPiPlus
+    };
+    hbt::EventBuffers buffers;
+    hbt::Particle a = make_particle(
+        hbt::SpeciesId::PiPlus, 1.0, 0.0, 0.75, 211, 1);
+    hbt::Particle b = make_particle(
+        hbt::SpeciesId::PiPlus, -1.0, 0.0, 0.75, 211, 1);
+    a.momentum.x0 = 1.25;
+    b.momentum.x0 = 1.25;
+    buffers.add(a);
+    buffers.add(b);
+
+    DiscardingPairFrameConsumer consumer;
+    const auto cut = hbt::process_subevent_pairs(
+        1U, 1, buffers, channels, hbt::OriginMode::All,
+        disabled_slicing(), consumer, hbt::IdenticalPairOrdering::Ordered,
+        {true, 0.2}
+    );
+    if (cut.summary.pair_counts.channels[0].pair_count != 2U ||
+        cut.summary.kstar_cut_rejection_counts.channels[0].pair_count != 2U ||
+        cut.summary.valid_pair_counts.channels[0].pair_count != 0U ||
+        cut.summary.numerical_rejection_counts.channels[0].pair_count != 0U ||
+        !cut.numerical_rejections.empty()) {
+        return fail("k* cut did not reject both ordered orientations cheaply");
+    }
+    auto total = make_total_summary(
+        channels, hbt::OriginMode::All, disabled_slicing()
+    );
+    hbt::PairSubeventProcessingResult copied = hbt::process_subevent_pairs(
+        1U, 2, buffers, channels, hbt::OriginMode::All,
+        disabled_slicing(), consumer, hbt::IdenticalPairOrdering::Ordered,
+        {true, 0.2}
+    );
+    hbt::accumulate_pair_processing_result(total, std::move(copied));
+    if (total.total_pair_counts.channels[0].pair_count != 2U ||
+        total.total_kstar_cut_rejection_counts.channels[0].pair_count != 2U) {
+        return fail("k* cut rejects not preserved by run accumulation");
+    }
+    const auto allowed = hbt::process_subevent_pairs(
+        1U, 3, buffers, channels, hbt::OriginMode::All,
+        disabled_slicing(), consumer, hbt::IdenticalPairOrdering::Unique,
+        {true, 1.1}
+    );
+    if (allowed.summary.pair_counts.channels[0].pair_count != 1U ||
+        allowed.summary.valid_pair_counts.channels[0].pair_count != 1U ||
+        allowed.summary.kstar_cut_rejection_counts.channels[0].pair_count != 0U) {
+        return fail("k* accepted pair was not processed normally");
+    }
+    const auto disabled = hbt::process_subevent_pairs(
+        1U, 4, buffers, channels, hbt::OriginMode::All,
+        disabled_slicing(), consumer, hbt::IdenticalPairOrdering::Unique,
+        {false, 0.0}
+    );
+    if (disabled.summary.valid_pair_counts.channels[0].pair_count != 1U ||
+        disabled.summary.kstar_cut_rejection_counts.channels[0].pair_count != 0U) {
+        return fail("disabled k* cut altered original processing");
+    }
+    // Cross-species pairs are subject to the same cut, irrespective of the
+    // identical-pair ordering setting.
+    const std::vector<hbt::PrimitiveChannelId> mixed_channels{
+        hbt::PrimitiveChannelId::PiPlusProton
+    };
+    hbt::EventBuffers mixed_buffers;
+    hbt::Particle pion = make_particle(
+        hbt::SpeciesId::PiPlus, 1.0, 0.0, 0.75, 211, 1);
+    hbt::Particle proton = make_particle(
+        hbt::SpeciesId::Proton, -1.0, 0.0, 1.0, 2212, 1);
+    pion.momentum.x0 = 1.25;
+    proton.momentum.x0 = std::sqrt(2.0);
+    mixed_buffers.add(pion);
+    mixed_buffers.add(proton);
+    const auto mixed = hbt::process_subevent_pairs(
+        1U, 5, mixed_buffers, mixed_channels, hbt::OriginMode::All,
+        disabled_slicing(), consumer, hbt::IdenticalPairOrdering::Ordered,
+        {true, 0.2}
+    );
+    if (mixed.summary.pair_counts.channels[0].pair_count != 1U ||
+        mixed.summary.kstar_cut_rejection_counts.channels[0].pair_count != 1U) {
+        return fail("k* cut did not reject a cross-species pair");
+    }
+
+    return true;
+}
+
 int main() {
     bool success = true;
+    success = verify_kstar_cut_pair_processing_and_accounting() && success;
     success = verify_local_processing_and_rejection_reporting() && success;
     success = verify_ordered_pair_processing() && success;
     success = verify_run_total_accumulation() && success;

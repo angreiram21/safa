@@ -161,6 +161,36 @@ bool fail(const char* message) {
 }
 
 /**
+ * @brief Verify the k* gate rejects before the frame-observable calculator.
+ */
+bool verify_kstar_rejection_skips_frames() {
+    hbt::EventBuffers buffers;
+    hbt::Particle a = make_particle(
+        hbt::SpeciesId::PiPlus, 1.0, 0.0, 0.75, 211, 1
+    );
+    hbt::Particle b = make_particle(
+        hbt::SpeciesId::PiPlus, -1.0, 0.0, 0.75, 211, 1
+    );
+    a.momentum.x0 = 1.25;
+    b.momentum.x0 = 1.25;
+    buffers.add(a);
+    buffers.add(b);
+    reset_frame_state();
+    const auto result = hbt::process_subevent_pairs(
+        1U, 0, buffers,
+        one_channel(hbt::PrimitiveChannelId::PiPlusPiPlus),
+        hbt::OriginMode::All, disabled_slicing(), frame_consumer,
+        hbt::IdenticalPairOrdering::Ordered, {true, 0.2}
+    );
+    return frame_observable_call_count == 0U &&
+           frame_consumer.call_count == 0U &&
+           result.summary.pair_counts.channels[0].pair_count == 2U &&
+           result.summary.kstar_cut_rejection_counts
+                  .channels[0].pair_count == 2U &&
+           result.summary.valid_pair_counts.channels[0].pair_count == 0U;
+}
+
+/**
  * @brief Verify a kinematically rejected pair never calculates frames.
  * @return true when rejection occurs with zero frame and consumer calls.
  */
@@ -385,6 +415,7 @@ PairFrameObservables calculate_pair_frame_observables(
  */
 int main() {
     bool success = true;
+    success = verify_kstar_rejection_skips_frames() && success;
     success = verify_kinematic_rejection_skips_frames() && success;
     success = verify_out_of_slice_pair_skips_frames() && success;
     success = verify_in_slice_pair_has_one_consumer_call() && success;

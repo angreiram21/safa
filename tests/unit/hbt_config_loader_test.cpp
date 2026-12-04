@@ -166,7 +166,8 @@ namespace {
         text += origin_mode;
         text +=
             "\"\n"
-            "hbt_fit_estimator: \"all\"\n";
+            "hbt_fit_estimator: \"all\"\n"
+        "kstar_cut_enabled: false\n";
 
         return text;
     }
@@ -1603,8 +1604,62 @@ namespace {
  *
  * @return EXIT_SUCCESS when every test passes, otherwise EXIT_FAILURE.
  */
+bool verify_kstar_configuration() {
+    const std::string disabled = make_valid_config();
+    const std::string enabled = disabled + "kstar_max_gev: 0.2\n";
+    std::string on = enabled;
+    if (!replace_once(on, "kstar_cut_enabled: false\n",
+                          "kstar_cut_enabled: true\n")) {
+        return false;
+    }
+    const std::filesystem::path enabled_path =
+        "hbt_config_loader_test_kstar_enabled.yaml";
+    remove_test_file(enabled_path);
+    if (!write_test_file(enabled_path, on)) return false;
+    try {
+        const hbt::HBTConfig loaded = hbt::load_hbt_config(enabled_path);
+        remove_test_file(enabled_path);
+        if (!loaded.kstar_cut.enabled || loaded.kstar_cut.max_gev != 0.2)
+            return false;
+    } catch (const std::exception& e) {
+        remove_test_file(enabled_path);
+        std::cerr << "kstar enabled config failed: " << e.what() << '\n';
+        return false;
+    }
+    if (!verify_runtime_error(
+            "missing mandatory kstar switch",
+            "hbt_config_loader_test_kstar_missing.yaml",
+            [&] { std::string c = disabled;
+                  replace_once(c, "kstar_cut_enabled: false\n", "");
+                  return c; }())) return false;
+    if (!verify_runtime_error(
+            "missing enabled kstar maximum",
+            "hbt_config_loader_test_kstar_missing_max.yaml",
+            [&] { std::string c = on;
+                  replace_once(c, "kstar_max_gev: 0.2\n", "");
+                  return c; }())) return false;
+    for (const std::string value : {"0", "-1", ".nan", "bad"}) {
+        std::string invalid = on;
+        if (!replace_once(invalid, "kstar_max_gev: 0.2\n",
+                          "kstar_max_gev: " + value + "\n")) return false;
+        if (!verify_invalid_argument(
+                "invalid enabled kstar maximum",
+                "hbt_config_loader_test_kstar_invalid.yaml",
+                invalid)) return false;
+    }
+    if (!verify_runtime_error(
+            "kstar switch is not a boolean",
+            "hbt_config_loader_test_kstar_switch_invalid.yaml",
+            [&] { std::string c = disabled;
+                  replace_once(c, "kstar_cut_enabled: false\n",
+                               "kstar_cut_enabled: perhaps\n");
+                  return c; }())) return false;
+    return true;
+}
+
 int main() {
     bool success = true;
+    success = verify_kstar_configuration() && success;
 
     if (!verify_pair_slicing_combinations()) {
         success = false;

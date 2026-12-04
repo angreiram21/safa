@@ -647,7 +647,8 @@ hbt::HBTPairProcessingSummary make_zero_pair_summary(
             required_channels
         ),
         {},
-        {}
+        {},
+        hbt::make_zero_pair_count_summary(required_channels)
     };
 }
 
@@ -1257,7 +1258,8 @@ bool process_outer_event(
                     config.origin_mode,
                     config.pair_slicing,
                     frame_consumer,
-                    config.identical_pair_ordering
+                    config.identical_pair_ordering,
+                    config.kstar_cut
                 );
 
             hbt::accumulate_pair_processing_result(

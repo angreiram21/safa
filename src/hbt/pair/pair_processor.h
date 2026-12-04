@@ -61,7 +61,8 @@ struct PairSubeventProcessingResult {
     OriginMode origin_mode,
     const PairSlicingConfig& pair_slicing,
     PairFrameConsumer& frame_consumer,
-    IdenticalPairOrdering identical_pair_ordering = IdenticalPairOrdering::Unique
+    IdenticalPairOrdering identical_pair_ordering = IdenticalPairOrdering::Unique,
+    KstarCutConfig kstar_cut = {}
 );
 
 /**

@@ -20,7 +20,7 @@ namespace hbt {
  * @brief Pair-processing summary for one independent HBT subevent.
  *
  * pair_counts stores every physical pair formed by the iterator. The valid and
- * numerical-rejection summaries partition those formed pairs exactly by
+ * numerical-rejection and k*-cut summaries partition formed pairs by
  * primitive channel. A pair is numerically valid only after every numerical
  * gate required for its path succeeds, including frame observables when that
  * gate is active. origin_route_counts records requested routes committed for
@@ -39,13 +39,15 @@ struct HBTPairSubeventSummary {
     PairOriginRouteCountSummary origin_route_counts;
     /// Valid routed pairs counted by kinetic slice, origin, and channel.
     PairSliceCountSummary pair_slice_counts;
+    /// Formed pairs rejected by the configurable k* cut (no per-pair records).
+    PairCountSummary kstar_cut_rejection_counts{};
 };
 
 /**
  * @brief Pair-processing summary for one completed HBT run.
  *
  * total_pair_counts preserves the frozen formed-pair counting contract.
- * total_valid_pair_counts and total_numerical_rejection_counts partition those
+ * total_valid_pair_counts, numerical rejections, and k*-cut counts partition
  * formed pairs exactly by primitive channel. total_origin_route_counts records
  * how numerically valid pairs were routed to requested nested selections.
  * total_pair_slice_counts records the routed subset that reaches configured
@@ -63,6 +65,8 @@ struct HBTPairProcessingSummary {
     PairSliceCountSummary total_pair_slice_counts;
     RejectedPairReport numerical_rejections;  ///< Complete rejection records.
     std::vector<HBTPairSubeventSummary> subevents;  ///< Local summaries.
+    /// Run-total formed pairs rejected by the k* cut, by channel.
+    PairCountSummary total_kstar_cut_rejection_counts{};
 };
 
 }  // namespace hbt

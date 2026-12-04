@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <cmath>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -85,7 +86,7 @@ void increment_pair_count(std::uint64_t& count) {
 }
 
 /**
- * @brief Verify formed = valid + numerical rejected for every channel.
+ * @brief Verify formed = valid + numerical rejected + k* cut rejected.
  * @param formed All formed physical pair counts.
  * @param valid Numerically valid pair counts.
  * @param rejected Numerical pair-rejection counts.
@@ -94,10 +95,13 @@ void increment_pair_count(std::uint64_t& count) {
 void require_pair_count_partition(
     const PairCountSummary& formed,
     const PairCountSummary& valid,
-    const PairCountSummary& rejected
+    const PairCountSummary& rejected,
+    const PairCountSummary& kstar_rejected = {}
 ) {
     if (formed.channels.size() != valid.channels.size() ||
-        formed.channels.size() != rejected.channels.size()) {
+        formed.channels.size() != rejected.channels.size() ||
+        (!kstar_rejected.channels.empty() &&
+         formed.channels.size() != kstar_rejected.channels.size())) {
         throw std::logic_error(
             "pair processing: formed/valid/rejected size mismatch"
         );
@@ -107,9 +111,14 @@ void require_pair_count_partition(
         const PairChannelCount& formed_entry = formed.channels[index];
         const PairChannelCount& valid_entry = valid.channels[index];
         const PairChannelCount& rejected_entry = rejected.channels[index];
+        const bool has_cut_counts = !kstar_rejected.channels.empty();
+        const std::uint64_t cut_count = has_cut_counts
+            ? kstar_rejected.channels[index].pair_count : 0U;
 
         if (formed_entry.channel != valid_entry.channel ||
-            formed_entry.channel != rejected_entry.channel) {
+            formed_entry.channel != rejected_entry.channel ||
+            (has_cut_counts && formed_entry.channel !=
+                kstar_rejected.channels[index].channel)) {
             throw std::logic_error(
                 "pair processing: formed/valid/rejected channel mismatch"
             );
@@ -118,13 +127,31 @@ void require_pair_count_partition(
         if (valid_entry.pair_count > formed_entry.pair_count ||
             rejected_entry.pair_count >
                 formed_entry.pair_count - valid_entry.pair_count ||
-            valid_entry.pair_count + rejected_entry.pair_count !=
+            cut_count > formed_entry.pair_count - valid_entry.pair_count -
+                rejected_entry.pair_count ||
+            valid_entry.pair_count + rejected_entry.pair_count + cut_count !=
                 formed_entry.pair_count) {
             throw std::logic_error(
-                "pair processing: formed != valid + numerical rejected"
+                "pair processing: formed != valid + numerical + k* rejected"
             );
         }
     }
+}
+
+/** @brief Supply zero-valued cut counts for pre-cut summary fixtures. */
+PairCountSummary normalized_kstar_cut_counts(
+    const PairCountSummary& formed,
+    const PairCountSummary& cut_counts
+) {
+    if (!cut_counts.channels.empty()) {
+        return cut_counts;
+    }
+    PairCountSummary result;
+    result.channels.reserve(formed.channels.size());
+    for (const PairChannelCount& channel : formed.channels) {
+        result.channels.push_back({channel.channel, 0U});
+    }
+    return result;
 }
 
 /**
@@ -598,12 +625,21 @@ PairSubeventProcessingResult process_subevent_pairs(
     OriginMode origin_mode,
     const PairSlicingConfig& pair_slicing,
     PairFrameConsumer& frame_consumer,
-    IdenticalPairOrdering identical_pair_ordering
+    IdenticalPairOrdering identical_pair_ordering,
+    KstarCutConfig kstar_cut
 ) {
     PairCountSummary valid_counts =
         make_zero_pair_count_summary(required_channels);
     PairCountSummary rejected_counts =
         make_zero_pair_count_summary(required_channels);
+    PairCountSummary kstar_cut_rejected_counts =
+        make_zero_pair_count_summary(required_channels);
+    if (kstar_cut.enabled &&
+        (!std::isfinite(kstar_cut.max_gev) || !(kstar_cut.max_gev > 0.0))) {
+        throw std::invalid_argument(
+            "pair processing: enabled k* cut must have a positive finite bound"
+        );
+    }
     PairCountSummary ordinals =
         make_zero_pair_count_summary(required_channels);
     PairOriginRouteCountSummary origin_route_counts{
@@ -631,8 +667,47 @@ PairSubeventProcessingResult process_subevent_pairs(
             PairChannelCount& ordinal_entry = ordinals.channels[index];
             increment_pair_count(ordinal_entry.pair_count);
 
-            const PairKinematics kinematics =
-                calculate_pair_kinematics(particle_a, particle_b);
+            // Disabled path preserves the previous HBT calculation sequence.
+            // Enabled path forms P once and rejects before kT/mT/boost work.
+            std::optional<common::FourVector> pair_momentum;
+            if (kstar_cut.enabled) {
+                pair_momentum = total_pair_four_momentum(
+                    particle_a, particle_b
+                );
+                const KstarCutDecision decision = evaluate_kstar_upper_cut(
+                    particle_a, particle_b, pair_momentum.value(),
+                    kstar_cut.max_gev
+                );
+                if (decision == KstarCutDecision::RejectAboveMaximum) {
+                    increment_pair_count(
+                        kstar_cut_rejected_counts.channels[index].pair_count
+                    );
+                    return;
+                }
+                if (decision == KstarCutDecision::InvalidInvariant) {
+                    // A true numerical failure retains the existing detailed
+                    // numerical rejection policy, unlike a physical k* cut.
+                    increment_pair_count(
+                        rejected_counts.channels[index].pair_count
+                    );
+                    const double nan = std::numeric_limits<double>::quiet_NaN();
+                    const PairKinematics skipped_kinematics{
+                        pair_momentum.value(), nan, nan, nan, nan
+                    };
+                    record_pair_rejection(
+                        rejections, outer_event_number, subevent_id,
+                        channel, ordinal_entry.pair_count,
+                        particle_a, particle_b, skipped_kinematics,
+                        PairRejectionReason::InvalidKstarInvariant
+                    );
+                    return;
+                }
+            }
+            const PairKinematics kinematics = pair_momentum.has_value()
+                ? calculate_pair_kinematics(
+                    particle_a, particle_b, pair_momentum.value()
+                )
+                : calculate_pair_kinematics(particle_a, particle_b);
 
             if (!is_finite_pair_kt(kinematics)) {
                 increment_pair_count(
@@ -759,7 +834,8 @@ PairSubeventProcessingResult process_subevent_pairs(
     require_pair_count_partition(
         formed_counts,
         valid_counts,
-        rejected_counts
+        rejected_counts,
+        kstar_cut_rejected_counts
     );
 
     require_rejection_report_matches_counts(
@@ -780,7 +856,8 @@ PairSubeventProcessingResult process_subevent_pairs(
             std::move(valid_counts),
             std::move(rejected_counts),
             std::move(origin_route_counts),
-            std::move(pair_slice_counts)
+            std::move(pair_slice_counts),
+            std::move(kstar_cut_rejected_counts)
         },
         std::move(rejections)
     };
@@ -793,7 +870,8 @@ void accumulate_pair_processing_result(
     require_pair_count_partition(
         local.summary.pair_counts,
         local.summary.valid_pair_counts,
-        local.summary.numerical_rejection_counts
+        local.summary.numerical_rejection_counts,
+        local.summary.kstar_cut_rejection_counts
     );
     require_local_rejection_identity(
         local.summary,
@@ -814,7 +892,8 @@ void accumulate_pair_processing_result(
     require_pair_count_partition(
         total.total_pair_counts,
         total.total_valid_pair_counts,
-        total.total_numerical_rejection_counts
+        total.total_numerical_rejection_counts,
+        total.total_kstar_cut_rejection_counts
     );
     require_rejection_report_matches_counts(
         total.total_numerical_rejection_counts,
@@ -839,6 +918,9 @@ void accumulate_pair_processing_result(
     PairCountSummary formed = total.total_pair_counts;
     PairCountSummary valid = total.total_valid_pair_counts;
     PairCountSummary rejected = total.total_numerical_rejection_counts;
+    PairCountSummary cut_rejected = normalized_kstar_cut_counts(
+        total.total_pair_counts, total.total_kstar_cut_rejection_counts
+    );
     PairOriginRouteCountSummary origin_routes =
         total.total_origin_route_counts;
     PairSliceCountSummary slice_counts =
@@ -849,6 +931,13 @@ void accumulate_pair_processing_result(
     accumulate_pair_counts(
         rejected,
         local.summary.numerical_rejection_counts
+    );
+    accumulate_pair_counts(
+        cut_rejected,
+        normalized_kstar_cut_counts(
+            local.summary.pair_counts,
+            local.summary.kstar_cut_rejection_counts
+        )
     );
     accumulate_pair_counts(
         origin_routes.routed_P,
@@ -867,13 +956,14 @@ void accumulate_pair_processing_result(
         local.summary.pair_slice_counts
     );
 
-    require_pair_count_partition(formed, valid, rejected);
+    require_pair_count_partition(formed, valid, rejected, cut_rejected);
     require_origin_route_contract(valid, origin_routes);
     require_pair_slice_count_contract(origin_routes, slice_counts);
 
     total.total_pair_counts = std::move(formed);
     total.total_valid_pair_counts = std::move(valid);
     total.total_numerical_rejection_counts = std::move(rejected);
+    total.total_kstar_cut_rejection_counts = std::move(cut_rejected);
     total.total_origin_route_counts = std::move(origin_routes);
     total.total_pair_slice_counts = std::move(slice_counts);
 
@@ -897,7 +987,8 @@ void accumulate_pair_processing_summary(
     require_pair_count_partition(
         local.total_pair_counts,
         local.total_valid_pair_counts,
-        local.total_numerical_rejection_counts
+        local.total_numerical_rejection_counts,
+        local.total_kstar_cut_rejection_counts
     );
     require_rejection_report_matches_counts(
         local.total_numerical_rejection_counts,
@@ -914,7 +1005,8 @@ void accumulate_pair_processing_summary(
     require_pair_count_partition(
         total.total_pair_counts,
         total.total_valid_pair_counts,
-        total.total_numerical_rejection_counts
+        total.total_numerical_rejection_counts,
+        total.total_kstar_cut_rejection_counts
     );
     require_rejection_report_matches_counts(
         total.total_numerical_rejection_counts,
@@ -939,6 +1031,9 @@ void accumulate_pair_processing_summary(
     PairCountSummary formed = total.total_pair_counts;
     PairCountSummary valid = total.total_valid_pair_counts;
     PairCountSummary rejected = total.total_numerical_rejection_counts;
+    PairCountSummary cut_rejected = normalized_kstar_cut_counts(
+        total.total_pair_counts, total.total_kstar_cut_rejection_counts
+    );
     PairOriginRouteCountSummary origin_routes =
         total.total_origin_route_counts;
     PairSliceCountSummary slice_counts = total.total_pair_slice_counts;
@@ -948,6 +1043,13 @@ void accumulate_pair_processing_summary(
     accumulate_pair_counts(
         rejected,
         local.total_numerical_rejection_counts
+    );
+    accumulate_pair_counts(
+        cut_rejected,
+        normalized_kstar_cut_counts(
+            local.total_pair_counts,
+            local.total_kstar_cut_rejection_counts
+        )
     );
     accumulate_pair_counts(
         origin_routes.routed_P,
@@ -966,13 +1068,14 @@ void accumulate_pair_processing_summary(
         local.total_pair_slice_counts
     );
 
-    require_pair_count_partition(formed, valid, rejected);
+    require_pair_count_partition(formed, valid, rejected, cut_rejected);
     require_origin_route_contract(valid, origin_routes);
     require_pair_slice_count_contract(origin_routes, slice_counts);
 
     total.total_pair_counts = std::move(formed);
     total.total_valid_pair_counts = std::move(valid);
     total.total_numerical_rejection_counts = std::move(rejected);
+    total.total_kstar_cut_rejection_counts = std::move(cut_rejected);
     total.total_origin_route_counts = std::move(origin_routes);
     total.total_pair_slice_counts = std::move(slice_counts);
 

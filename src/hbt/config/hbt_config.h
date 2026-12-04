@@ -230,6 +230,17 @@ namespace hbt {
     };
 
     /**
+     * @brief Optional upper cut on pair-rest-frame relative momentum k*.
+     *
+     * The YAML enabled switch is mandatory. Disabled mode performs no k*
+     * calculations. A positive finite upper bound is required when enabled.
+     */
+    struct KstarCutConfig {
+        bool enabled{false};
+        double max_gev{0.0};
+    };
+
+    /**
      * @brief Scientific configuration required to initialize the HBT module.
      *
      * This type contains only HBT-specific scientific configuration. Global run
@@ -270,6 +281,8 @@ namespace hbt {
         /// Identical-particle pair iteration policy (legacy default: Unique).
         IdenticalPairOrdering identical_pair_ordering =
             IdenticalPairOrdering::Unique;
+        /// Optional Lorentz-invariant upper k* cut (YAML switch mandatory).
+        KstarCutConfig kstar_cut{};
     };
 
 }  // namespace hbt

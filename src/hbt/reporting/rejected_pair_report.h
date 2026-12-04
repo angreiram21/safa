@@ -33,6 +33,7 @@ enum class PairRejectionReason {
     NonFiniteRLong,        ///< Calculated r-long is not finite.
     NonFiniteRRadialLcms,  ///< Calculated LCMS radial radius is not finite.
     NonFiniteRRadialPrf,   ///< Calculated PRF radial radius is not finite.
+    InvalidKstarInvariant, ///< Non-physical or non-finite invariant for k*.
     Count                  ///< Number of physical pair-rejection reasons.
 };
 

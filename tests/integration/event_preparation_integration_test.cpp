@@ -309,7 +309,8 @@ std::string hbt_config_text(
         "    min_fm_c: -2.0\n"
         "    max_fm_c: 2.0\n"
         "hbt_origin_mode: \"" + origin_mode + "\"\n"
-        "hbt_fit_estimator: \"all\"\n";
+        "hbt_fit_estimator: \"all\"\n"
+        "kstar_cut_enabled: false\n";
 }
 
 /**

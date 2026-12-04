@@ -125,6 +125,8 @@ std::string_view pair_rejection_reason_token(
             return "non_finite_r_radial_lcms";
         case hbt::PairRejectionReason::NonFiniteRRadialPrf:
             return "non_finite_r_radial_prf";
+        case hbt::PairRejectionReason::InvalidKstarInvariant:
+            return "invalid_kstar_invariant";
         case hbt::PairRejectionReason::Count:
             break;
     }
@@ -149,6 +151,11 @@ void write_pair_rejection_counts(
 
     for (std::size_t index = 0U; index < count; ++index) {
         const auto reason = static_cast<hbt::PairRejectionReason>(index);
+        // Do not change legacy diagnostics when the cut is disabled.
+        if (reason == hbt::PairRejectionReason::InvalidKstarInvariant &&
+            report.count(reason) == 0U) {
+            continue;
+        }
         output
             << "  " << pair_rejection_reason_token(reason) << ": "
             << report.count(reason) << '\n';
@@ -625,6 +632,7 @@ void write_histogram_range_warnings(
  */
 void write_pair_counts(
     const hbt::HBTPairProcessingSummary& summary,
+    bool kstar_cut_enabled,
     std::ostream& output
 ) {
     write_pair_count_summary(
@@ -642,6 +650,13 @@ void write_pair_counts(
         summary.total_numerical_rejection_counts,
         output
     );
+    if (kstar_cut_enabled) {
+        write_pair_count_summary(
+            "kstar_cut_pair_rejections_by_primitive_channel",
+            summary.total_kstar_cut_rejection_counts,
+            output
+        );
+    }
     output << "pair_origin_route_mode: "
            << origin_mode_token(
                   summary.total_origin_route_counts.origin_mode
@@ -953,7 +968,9 @@ void write_analysis_output(
 
         const hbt::HBTPairProcessingSummary& pair_summary =
             result.hbt_pair_processing.value();
-        write_pair_counts(pair_summary, output);
+        write_pair_counts(
+            pair_summary, result.startup.hbt_config->kstar_cut.enabled, output
+        );
         write_pair_slice_counts(
             result.startup.hbt_config->pair_slicing,
             pair_summary,

@@ -236,8 +236,66 @@ bool verify_stored_mass_is_reused() {
  * @brief Run all pair-kinematics unit tests.
  * @return EXIT_SUCCESS when every test passes, otherwise EXIT_FAILURE.
  */
+bool verify_kstar_upper_cut_invariant() {
+    // Two on-shell equal-mass particles in their PRF with |p*| = 1 GeV.
+    hbt::Particle a = make_particle(1.0, 0.0, 0.75);
+    hbt::Particle b = make_particle(-1.0, 0.0, 0.75);
+    a.momentum = {1.25, 1.0, 0.0, 0.0};
+    b.momentum = {1.25, -1.0, 0.0, 0.0};
+    const auto p = hbt::total_pair_four_momentum(a, b);
+    if (hbt::evaluate_kstar_upper_cut(a, b, p, 1.0) !=
+        hbt::KstarCutDecision::RejectAboveMaximum ||
+        hbt::evaluate_kstar_upper_cut(a, b, p, 0.2) !=
+        hbt::KstarCutDecision::RejectAboveMaximum ||
+        hbt::evaluate_kstar_upper_cut(a, b, p, 1.1) !=
+        hbt::KstarCutDecision::Accept) {
+        return fail("analytic k*=1 GeV and strict upper-bound test failed");
+    }
+
+    // A common longitudinal Lorentz boost must not change the cut decision.
+    const double beta = 0.6;
+    const double gamma = 1.25;
+    a.momentum.x0 = gamma * 1.25;
+    b.momentum.x0 = gamma * 1.25;
+    a.momentum.x3 = gamma * beta * 1.25;
+    b.momentum.x3 = gamma * beta * 1.25;
+    if (hbt::evaluate_kstar_upper_cut(
+            a, b, hbt::total_pair_four_momentum(a, b), 1.0) !=
+        hbt::KstarCutDecision::RejectAboveMaximum) {
+        return fail("the k* cut changed under a common longitudinal boost");
+    }
+    if (hbt::evaluate_kstar_upper_cut(
+            b, a, hbt::total_pair_four_momentum(b, a), 1.1) !=
+        hbt::KstarCutDecision::Accept) {
+        return fail("the k* cut changed on particle exchange");
+    }
+    return true;
+}
+
+bool verify_kstar_nonidentical_threshold_and_invalid() {
+    hbt::Particle a = make_particle(0.0, 0.0, 0.5);
+    hbt::Particle b = make_particle(0.0, 0.0, 1.0);
+    a.momentum = {0.5, 0.0, 0.0, 0.0};
+    b.momentum = {1.0, 0.0, 0.0, 0.0};
+    if (hbt::evaluate_kstar_upper_cut(
+            a, b, hbt::total_pair_four_momentum(a, b), 0.2) !=
+        hbt::KstarCutDecision::Accept) {
+        return fail("non-identical threshold pair should have k*=0");
+    }
+    a.momentum.x0 = 0.1;  // Deliberately non-physical input.
+    b.momentum.x0 = 0.1;
+    if (hbt::evaluate_kstar_upper_cut(
+            a, b, hbt::total_pair_four_momentum(a, b), 0.2) !=
+        hbt::KstarCutDecision::InvalidInvariant) {
+        return fail("non-physical invariant was not detected");
+    }
+    return true;
+}
+
 int main() {
     bool success = true;
+    success = verify_kstar_upper_cut_invariant() && success;
+    success = verify_kstar_nonidentical_threshold_and_invalid() && success;
     success = verify_reusable_pair_state() && success;
     success = verify_zero_kt_for_opposite_transverse_momenta() && success;
     success = verify_known_kt() && success;

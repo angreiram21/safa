@@ -38,11 +38,20 @@ hbt_particle_acceptance:
       pt_max_gev: 10000.0
 
 # Pair ordering for identical particles only.
-# "unique": process each pair once (i < j). Default. N(N-1)/2
-# "ordered": process both orientations (i != j). N(N-1)
+# "unique": process each pair once (i < j). Default.
+# "ordered": process both orientations (i != j).
 # Self-pairs (i == j) are always excluded.
 # Pair formation occurs after particle shuffling.
 identical_pair_ordering: "unique"
+
+# Enable or disable the upper k* cut for every HBT pair channel.
+# This key is mandatory. When disabled, kstar_max_gev is ignored.
+kstar_cut_enabled: true
+
+# Maximum relative momentum in the pair rest frame (PRF), in GeV.
+# Pairs with k* >= kstar_max_gev are counted as formed and rejected.
+# The squared Lorentz-invariant criterion avoids unnecessary boosts.
+kstar_max_gev: 0.2
 
 # Pair-level slicing. Each enabled axis requires at least two consecutive
 # bin edges in GeV. Disabled axes may retain validated production binning.

@@ -145,7 +145,8 @@ namespace {
             << "    max_fm_c: 2.0\n"
             << "\n"
             << "hbt_origin_mode: \"all\"\n"
-            << "hbt_fit_estimator: \"all\"\n";
+            << "hbt_fit_estimator: \"all\"\n"
+        "kstar_cut_enabled: false\n";
 
         if (!file) {
             std::cerr

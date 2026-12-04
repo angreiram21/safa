@@ -282,7 +282,7 @@ bool verify_rejected_pair_serialization() {
  */
 bool verify_all_pair_rejection_reason_tokens() {
     using Reason = hbt::PairRejectionReason;
-    const std::array<Reason, 11U> reasons{
+    const std::array<Reason, 12U> reasons{
         Reason::NonFiniteKt,
         Reason::NonFiniteMt,
         Reason::NonFiniteDeltaTLab,
@@ -293,9 +293,10 @@ bool verify_all_pair_rejection_reason_tokens() {
         Reason::NonFiniteRSide,
         Reason::NonFiniteRLong,
         Reason::NonFiniteRRadialLcms,
-        Reason::NonFiniteRRadialPrf
+        Reason::NonFiniteRRadialPrf,
+        Reason::InvalidKstarInvariant
     };
-    const std::array<const char*, 11U> tokens{
+    const std::array<const char*, 12U> tokens{
         "non_finite_kt",
         "non_finite_mt",
         "non_finite_delta_t_lab",
@@ -306,7 +307,8 @@ bool verify_all_pair_rejection_reason_tokens() {
         "non_finite_r_side",
         "non_finite_r_long",
         "non_finite_r_radial_lcms",
-        "non_finite_r_radial_prf"
+        "non_finite_r_radial_prf",
+        "invalid_kstar_invariant"
     };
     hbt::RejectedPairReport report;
 
