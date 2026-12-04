@@ -522,6 +522,107 @@ target_compile_options(run_config
         -Werror
 )
 
+# Flow configuration is a standalone scientific module with no HBT link.
+add_library(flow_config STATIC
+    src/flow/config/flow_config_loader.cpp
+)
+target_include_directories(flow_config PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(flow_config PRIVATE ${YAML_CPP_TARGET})
+target_compile_options(flow_config PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+# Flow's single-particle selector is independent of HBT, with no pair logic.
+add_library(flow_particle_selector STATIC
+    src/flow/selection/particle_selector.cpp)
+target_include_directories(flow_particle_selector PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(flow_particle_selector PUBLIC
+    kinematics kinematics_validation)
+target_compile_options(flow_particle_selector PRIVATE
+    -Wall -Wextra -Wpedantic -Werror)
+
+# Q-vectors for fixed harmonics n=1..4 (no HBT or pair calculations).
+add_library(flow_q_vector_accumulator STATIC
+    src/flow/observables/q_vector_accumulator.cpp)
+target_include_directories(flow_q_vector_accumulator PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(flow_q_vector_accumulator PUBLIC flow_particle_selector)
+target_compile_options(flow_q_vector_accumulator PRIVATE
+    -Wall -Wextra -Wpedantic -Werror)
+
+# Final Flow reductions and CSVs remain independent of HBT.
+add_library(flow_results STATIC src/flow/processing/flow_results.cpp)
+target_include_directories(flow_results PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(flow_results PUBLIC
+    flow_q_vector_accumulator eccentricities_run)
+target_compile_options(flow_results PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+add_library(flow_particle_analysis STATIC src/flow/processing/flow_particle_analysis.cpp)
+target_include_directories(flow_particle_analysis PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(flow_particle_analysis PUBLIC flow_q_vector_accumulator)
+target_compile_options(flow_particle_analysis PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+add_library(flow_event_processor STATIC src/flow/processing/flow_event_processor.cpp)
+target_include_directories(flow_event_processor PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(flow_event_processor PUBLIC flow_particle_analysis afterburner_reader flow_results)
+target_compile_options(flow_event_processor PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+add_library(flow_csv_output STATIC src/flow/output/flow_csv_writer.cpp)
+target_include_directories(flow_csv_output PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(flow_csv_output PUBLIC flow_results)
+target_compile_options(flow_csv_output PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+add_library(eccentricities_config STATIC
+    src/eccentricities/config/eccentricities_config_loader.cpp)
+target_include_directories(eccentricities_config PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(eccentricities_config PRIVATE ${YAML_CPP_TARGET})
+target_compile_options(eccentricities_config PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+add_library(eccentricities_config_gate STATIC
+    src/app/eccentricities_config_gate.cpp)
+target_include_directories(eccentricities_config_gate PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(eccentricities_config_gate PUBLIC run_config eccentricities_config)
+target_compile_options(eccentricities_config_gate PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+add_library(eccentricities_entropy_bins STATIC
+    src/eccentricities/entropy_bins.cpp)
+target_include_directories(eccentricities_entropy_bins PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_compile_options(eccentricities_entropy_bins PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+# The Eccentricities initial-state reader is a standalone scientific module.
+# No HBT or Flow particle-processing dependency is introduced.
+add_library(eccentricities_initial_state STATIC
+    src/eccentricities/calculation/initial_eccentricities.cpp)
+target_include_directories(eccentricities_initial_state PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(eccentricities_initial_state PUBLIC eccentricities_entropy_bins)
+target_compile_options(eccentricities_initial_state PRIVATE
+    -Wall -Wextra -Wpedantic -Werror)
+
+add_library(eccentricities_bin_statistics STATIC
+    src/eccentricities/statistics/eccentricity_bin_statistics.cpp)
+target_include_directories(eccentricities_bin_statistics PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(eccentricities_bin_statistics PUBLIC
+    eccentricities_initial_state eccentricities_entropy_bins)
+target_compile_options(eccentricities_bin_statistics PRIVATE
+    -Wall -Wextra -Wpedantic -Werror)
+
+add_library(eccentricities_run STATIC
+    src/eccentricities/processing/eccentricities_run.cpp)
+target_include_directories(eccentricities_run PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(eccentricities_run PUBLIC
+    eccentricities_bin_statistics eccentricities_initial_state eccentricities_config)
+target_compile_options(eccentricities_run PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+add_library(eccentricities_csv_output STATIC
+    src/eccentricities/output/eccentricities_csv_writer.cpp)
+target_include_directories(eccentricities_csv_output PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(eccentricities_csv_output PUBLIC eccentricities_run)
+target_compile_options(eccentricities_csv_output PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+add_library(flow_config_gate STATIC
+    src/app/flow_config_gate.cpp
+)
+target_include_directories(flow_config_gate PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(flow_config_gate PUBLIC run_config flow_config)
+target_compile_options(flow_config_gate PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
 add_library(hbt_config_gate STATIC
     src/app/hbt_config_gate.cpp
 )
@@ -711,6 +812,11 @@ target_link_libraries(analysis_runner
     PUBLIC
         run_config
         hbt_config_gate
+        flow_config_gate
+        eccentricities_config_gate
+        eccentricities_run
+        flow_results
+        flow_event_processor
         hbt_startup
         hbt_rejected_particle_report
         hbt_histograms
@@ -719,6 +825,7 @@ target_link_libraries(analysis_runner
         kinematics
         kinematics_validation
         afterburner_reader
+        flow_particle_analysis
         sampler_reader
         emission_point_resolver
         hbt_species
@@ -752,6 +859,8 @@ target_link_libraries(analysis_output_writer
     PUBLIC
         analysis_runner
     PRIVATE
+        eccentricities_csv_output
+        flow_csv_output
         hbt_channels
         hbt_species
         hbt_rejected_pair_report
@@ -1585,6 +1694,66 @@ add_test(
     COMMAND hbt_config_gate_test
 )
 
+add_executable(flow_config_loader_test
+    tests/unit/flow_config_loader_test.cpp
+)
+target_link_libraries(flow_config_loader_test PRIVATE flow_config)
+target_compile_options(flow_config_loader_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME flow_config_loader_test COMMAND flow_config_loader_test)
+
+add_executable(flow_particle_selector_test
+    tests/unit/flow_particle_selector_test.cpp)
+target_link_libraries(flow_particle_selector_test PRIVATE flow_particle_selector)
+target_compile_options(flow_particle_selector_test PRIVATE
+    -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME flow_particle_selector_test COMMAND flow_particle_selector_test)
+
+add_executable(flow_q_vector_accumulator_test
+    tests/unit/flow_q_vector_accumulator_test.cpp)
+target_link_libraries(flow_q_vector_accumulator_test PRIVATE
+    flow_q_vector_accumulator)
+target_compile_options(flow_q_vector_accumulator_test PRIVATE
+    -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME flow_q_vector_accumulator_test
+    COMMAND flow_q_vector_accumulator_test)
+
+add_executable(flow_config_gate_test
+    tests/unit/flow_config_gate_test.cpp
+)
+target_link_libraries(flow_config_gate_test PRIVATE flow_config_gate)
+target_compile_options(flow_config_gate_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME flow_config_gate_test COMMAND flow_config_gate_test)
+
+add_executable(eccentricities_bins_test tests/unit/eccentricities_bins_test.cpp)
+target_link_libraries(eccentricities_bins_test PRIVATE eccentricities_entropy_bins)
+target_compile_options(eccentricities_bins_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME eccentricities_bins_test COMMAND eccentricities_bins_test)
+
+add_executable(initial_eccentricities_test
+    tests/unit/initial_eccentricities_test.cpp)
+target_link_libraries(initial_eccentricities_test PRIVATE
+    eccentricities_bin_statistics eccentricities_initial_state)
+target_compile_options(initial_eccentricities_test PRIVATE
+    -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME initial_eccentricities_test COMMAND initial_eccentricities_test)
+
+add_executable(eccentricities_run_csv_test tests/unit/eccentricities_run_csv_test.cpp)
+target_link_libraries(eccentricities_run_csv_test PRIVATE
+    eccentricities_csv_output eccentricities_run)
+target_compile_options(eccentricities_run_csv_test PRIVATE
+    -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME eccentricities_run_csv_test COMMAND eccentricities_run_csv_test)
+
+add_executable(eccentricities_config_loader_test tests/unit/eccentricities_config_loader_test.cpp)
+target_link_libraries(eccentricities_config_loader_test PRIVATE eccentricities_config)
+target_compile_options(eccentricities_config_loader_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME eccentricities_config_loader_test COMMAND eccentricities_config_loader_test)
+
+add_executable(eccentricities_config_gate_test tests/unit/eccentricities_config_gate_test.cpp)
+target_link_libraries(eccentricities_config_gate_test PRIVATE eccentricities_config_gate)
+target_compile_options(eccentricities_config_gate_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME eccentricities_config_gate_test COMMAND eccentricities_config_gate_test)
+
 add_executable(hbt_startup_builder_test
     tests/unit/hbt_startup_builder_test.cpp
 )
@@ -1900,3 +2069,20 @@ add_test(
     NAME hbt_production_output_integration_test
     COMMAND hbt_production_output_integration_test
 )
+
+add_executable(flow_run_integration_test
+    tests/unit/flow_run_integration_test.cpp)
+target_link_libraries(flow_run_integration_test PRIVATE
+    flow_event_processor flow_csv_output flow_results)
+target_compile_options(flow_run_integration_test PRIVATE
+    -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME flow_run_integration_test COMMAND flow_run_integration_test)
+
+# Progress rendering does not depend on any scientific or external library.
+add_executable(console_progress_bar_test
+    tests/unit/console_progress_bar_test.cpp
+    src/app/console_progress_bar.cpp
+)
+target_include_directories(console_progress_bar_test PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_compile_options(console_progress_bar_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME console_progress_bar_test COMMAND console_progress_bar_test)

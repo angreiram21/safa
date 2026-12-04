@@ -48,13 +48,17 @@ int main(
         const app::AnalysisRunSummary result = runner.run(&progress);
         output::write_analysis_output(result, std::cout);
 
-        if (result.startup.run_config.hbt_enabled) {
+        // Flow and Eccentricities are activated together; either scientific
+        // route needs a complete output phase, even when HBT is disabled.
+        const bool has_analysis = result.startup.run_config.hbt_enabled ||
+                                  result.startup.run_config.flow_enabled;
+        if (has_analysis) {
             progress.begin_output();
         }
 
         output::write_production_output(result);
 
-        if (result.startup.run_config.hbt_enabled) {
+        if (has_analysis) {
             progress.finish();
         }
     } catch (const std::exception& exception) {

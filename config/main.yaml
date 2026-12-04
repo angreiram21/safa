@@ -1,7 +1,25 @@
-events_path: "../../"
+events_path: "../../Custom"
 output_path: "../output"
-number_of_events: 1
-number_of_subevents: 2000
-threads: 1
-hbt_enabled: true
+number_of_events: 100
+number_of_subevents: 1000
+threads: 20
+hbt_enabled: false
 hbt_config_path: "hbt.yaml"
+
+# Enable or disable anisotropic-flow analysis, independently of HBT.
+# Allowed values: true, false. Default when omitted: false.
+flow_enabled: true
+
+# Path to the Flow scientific configuration file, relative to this main.yaml
+# (or absolute). Required only when flow_enabled is true.
+# When Flow is disabled, this file is not opened or validated.
+flow_config_path: "flow.yaml"
+
+# Eccentricities and Flow MUST have identical activation states.
+# Both false: HBT can run alone. Both true: both modules are requested.
+# Mixed true/false states are rejected before any event is processed.
+eccentricities_enabled: true
+
+# Path to the Eccentricities configuration file, relative to main.yaml.
+# This file is not loaded or validated while Eccentricities is disabled.
+eccentricities_config_path: "eccentricities.yaml"

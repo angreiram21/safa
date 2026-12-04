@@ -95,21 +95,22 @@ std::string percentage_text(
  * @return A line whose visible length does not exceed width.
  */
 std::string progress_line(
+    const std::string& name,
     std::size_t completed,
     std::size_t total,
     std::size_t width
 ) {
     const std::string percent = percentage_text(completed, total);
-
-    if (width < kMinimumBarLineWidth) {
-        const std::string compact = "HBT " + percent;
+    const std::string short_name = name == "Eccentricities" ? "Ecc" : name;
+    const std::string compact = short_name + " " + percent;
+    const std::size_t overhead = name.size() + percent.size() + 4U;
+    if (width < kMinimumBarLineWidth || width <= overhead) {
         return compact.substr(0U, width);
     }
 
-    const std::size_t available_bar_width = width - 13U;
     const std::size_t bar_width = std::min(
         kMaximumBarWidth,
-        available_bar_width
+        width - overhead
     );
     const double ratio = total == 0U
         ? 0.0
@@ -121,18 +122,18 @@ std::string progress_line(
             std::floor(ratio * static_cast<double>(bar_width))
         )
     );
-
     std::string bar(bar_width, '-');
-
     if (completed >= total && total > 0U) {
         std::fill(bar.begin(), bar.end(), '=');
     } else if (filled < bar_width) {
         std::fill(bar.begin(), bar.begin() + filled, '=');
         bar[filled] = '>';
     }
-
-    return "HBT [" + bar + "] " + percent;
+    return name + " [" + bar + "] " + percent;
 }
+
+constexpr const char* kModuleNames[] = {"Eccentricities", "Flow", "HBT"};
+constexpr const char* kModuleUnits[] = {"events", "subevents", "subevents"};
 
 /**
  * @brief Choose a subevent-count detail line that fits the terminal.
@@ -219,13 +220,13 @@ ConsoleProgressBar::ConsoleProgressBar()
       fixed_terminal_width_(std::nullopt),
       total_events_(0U),
       total_subevents_(0U),
-      completed_subevents_(0U),
       outer_event_number_(0U),
       subevent_number_(0U),
       rendered_lines_(0U),
-      logged_decile_(0U),
       begun_(false),
       block_active_(false) {
+    // Existing unconfigured observers retain the historical HBT-only view.
+    modules_[kHBT].enabled = true;
 }
 
 ConsoleProgressBar::ConsoleProgressBar(
@@ -238,13 +239,13 @@ ConsoleProgressBar::ConsoleProgressBar(
     fixed_terminal_width_(terminal_width),
     total_events_(0U),
     total_subevents_(0U),
-    completed_subevents_(0U),
+
     outer_event_number_(0U),
     subevent_number_(0U),
     rendered_lines_(0U),
-    logged_decile_(0U),
     begun_(false),
     block_active_(false) {
+    modules_[kHBT].enabled = true;
     if (terminal_width == 0U) {
         throw std::invalid_argument(
             "ConsoleProgressBar: terminal width must be positive"
@@ -256,30 +257,59 @@ ConsoleProgressBar::~ConsoleProgressBar() {
     end_interactive_block();
 }
 
+void ConsoleProgressBar::configure_modules(
+    bool hbt_enabled,
+    bool flow_enabled,
+    bool eccentricities_enabled
+) {
+    modules_[kHBT].enabled = hbt_enabled;
+    modules_[kFlow].enabled = flow_enabled;
+    modules_[kEccentricities].enabled = eccentricities_enabled;
+}
+
 void ConsoleProgressBar::begin(
     std::size_t total_events,
     std::size_t total_subevents
 ) {
     total_events_ = total_events;
     total_subevents_ = total_subevents;
-    completed_subevents_ = 0U;
     outer_event_number_ = total_events > 0U ? 1U : 0U;
     subevent_number_ = 0U;
-    logged_decile_ = 0U;
     begun_ = true;
+    for (std::size_t index = 0U; index < modules_.size(); ++index) {
+        modules_[index].completed = 0U;
+        modules_[index].total = index == kEccentricities
+            ? total_events_ : total_subevents_;
+        modules_[index].logged_decile = 0U;
+    }
 
     if (interactive_) {
         render_interactive(
-            event_detail(
-                outer_event_number_,
-                total_events_,
-                terminal_width()
-            )
+            event_detail(outer_event_number_, total_events_, terminal_width())
         );
     } else {
-        *stream_ << "HBT progress: 0% (0/"
-                 << total_subevents_
-                 << " subevents)\n";
+        for (std::size_t index = 0U; index < modules_.size(); ++index) {
+            if (!modules_[index].enabled) continue;
+            *stream_ << kModuleNames[index] << " progress: 0% (0/"
+                     << modules_[index].total << ' ' << kModuleUnits[index]
+                     << ")\n";
+        }
+    }
+}
+
+void ConsoleProgressBar::eccentricities_event_completed(
+    std::size_t completed_events,
+    std::size_t outer_event_number
+) {
+    if (!begun_ || !modules_[kEccentricities].enabled) return;
+    modules_[kEccentricities].completed = completed_events;
+    outer_event_number_ = outer_event_number;
+    if (interactive_) {
+        render_interactive(
+            event_detail(outer_event_number_, total_events_, terminal_width())
+        );
+    } else {
+        render_noninteractive_progress(kEccentricities);
     }
 }
 
@@ -288,24 +318,20 @@ void ConsoleProgressBar::subevent_completed(
     std::size_t outer_event_number,
     std::size_t subevent_number
 ) {
-    if (!begun_) {
-        return;
-    }
-
-    completed_subevents_ = completed_subevents;
+    if (!begun_) return;
     outer_event_number_ = outer_event_number;
     subevent_number_ = subevent_number;
-
+    // The SMASH read is shared, but HBT and Flow have distinct counters and
+    // distinct bars. Eccentricities progresses only on hydrodynamic events.
+    modules_[kFlow].completed = completed_subevents;
+    modules_[kHBT].completed = completed_subevents;
     if (interactive_) {
         render_interactive(
-            event_detail(
-                outer_event_number_,
-                total_events_,
-                terminal_width()
-            )
+            event_detail(outer_event_number_, total_events_, terminal_width())
         );
     } else {
-        render_noninteractive_progress();
+        if (modules_[kFlow].enabled) render_noninteractive_progress(kFlow);
+        if (modules_[kHBT].enabled) render_noninteractive_progress(kHBT);
     }
 }
 
@@ -314,7 +340,11 @@ void ConsoleProgressBar::begin_postprocessing() {
         return;
     }
 
-    completed_subevents_ = total_subevents_;
+    for (const std::size_t index : {kFlow, kHBT}) {
+        if (modules_[index].enabled) {
+            modules_[index].completed = modules_[index].total;
+        }
+    }
 
     if (interactive_) {
         render_interactive(
@@ -324,7 +354,8 @@ void ConsoleProgressBar::begin_postprocessing() {
             )
         );
     } else {
-        render_noninteractive_progress();
+        if (modules_[kFlow].enabled) render_noninteractive_progress(kFlow);
+        if (modules_[kHBT].enabled) render_noninteractive_progress(kHBT);
         render_noninteractive_stage(
             "post-sample statistical analysis"
         );
@@ -410,77 +441,67 @@ void ConsoleProgressBar::render_interactive(const std::string& detail) {
 
     const std::size_t width = terminal_width();
     std::vector<std::string> lines;
-    lines.push_back(
-        progress_line(
-            completed_subevents_,
-            total_subevents_,
-            width
-        )
-    );
-
-    const std::string subevents = subevent_detail(
-        completed_subevents_,
-        total_subevents_,
-        width
-    );
-
-    if (!subevents.empty()) {
-        lines.push_back(subevents);
-    }
-
-    if (!detail.empty()) {
-        lines.push_back(detail);
-    }
-
-    if (color_enabled_) {
-        *stream_ << kBrightGreen;
-    }
-
-    for (std::size_t index = 0U; index < lines.size(); ++index) {
-        if (index > 0U) {
-            *stream_ << '\n';
+    for (std::size_t index = 0U; index < modules_.size(); ++index) {
+        const ModuleProgress& module = modules_[index];
+        if (module.enabled) {
+            lines.push_back(progress_line(
+                kModuleNames[index], module.completed, module.total, width
+            ));
         }
+    }
+
+    if (modules_[kFlow].enabled || modules_[kHBT].enabled) {
+        const std::string subevents = subevent_detail(
+            std::max(modules_[kFlow].completed, modules_[kHBT].completed),
+            total_subevents_, width
+        );
+        if (!subevents.empty()) lines.push_back(subevents);
+    }
+
+    if (!detail.empty()) lines.push_back(detail);
+
+    if (color_enabled_) *stream_ << kBrightGreen;
+    for (std::size_t index = 0U; index < lines.size(); ++index) {
+        if (index > 0U) *stream_ << '\n';
         *stream_ << lines[index];
     }
-
-    if (color_enabled_) {
-        *stream_ << kResetColor;
-    }
-
+    if (color_enabled_) *stream_ << kResetColor;
     stream_->flush();
     rendered_lines_ = lines.size();
     block_active_ = true;
 }
 
-void ConsoleProgressBar::render_noninteractive_progress() {
-    if (total_subevents_ == 0U) {
-        return;
-    }
+void ConsoleProgressBar::render_noninteractive_progress(
+    std::size_t module_index
+) {
+    ModuleProgress& module = modules_[module_index];
+    if (!module.enabled || module.total == 0U) return;
 
     const long double scaled =
-        10.0L * static_cast<long double>(completed_subevents_) /
-        static_cast<long double>(total_subevents_);
-    const unsigned int decile =
-        static_cast<unsigned int>(scaled);
+        10.0L * static_cast<long double>(module.completed) /
+        static_cast<long double>(module.total);
+    const unsigned int decile = static_cast<unsigned int>(scaled);
+    if (decile <= module.logged_decile) return;
 
-    if (decile <= logged_decile_) {
-        return;
-    }
-
-    logged_decile_ = decile;
-    *stream_ << "HBT progress: "
-             << (10U * decile)
-             << "% ("
-             << completed_subevents_
-             << '/'
-             << total_subevents_
-             << " subevents)\n";
+    module.logged_decile = decile;
+    *stream_ << kModuleNames[module_index] << " progress: "
+             << (10U * decile) << "% ("
+             << module.completed << '/' << module.total
+             << ' ' << kModuleUnits[module_index] << ")\n";
 }
 
 void ConsoleProgressBar::render_noninteractive_stage(
     const std::string& stage
 ) {
-    *stream_ << "HBT stage: " << stage << '\n';
+    for (std::size_t index = 0U; index < modules_.size(); ++index) {
+        if (!modules_[index].enabled) continue;
+        // Eccentricities finished before SMASH processing and does not
+        // participate in the later post-sample analysis phase.
+        if (index == kEccentricities &&
+            (stage == "post-sample statistical analysis" ||
+             stage == "analysis complete")) continue;
+        *stream_ << kModuleNames[index] << " stage: " << stage << '\n';
+    }
 }
 
 void ConsoleProgressBar::end_interactive_block() noexcept {

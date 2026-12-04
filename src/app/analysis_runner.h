@@ -9,6 +9,10 @@
 
 #include "app/analysis_progress.h"
 #include "config/run_config.h"
+#include "eccentricities/config/eccentricities_config.h"
+#include "eccentricities/processing/eccentricities_run.h"
+#include "flow/config/flow_config.h"
+#include "flow/processing/flow_results.h"
 #include "hbt/config/hbt_config.h"
 #include "hbt/fits/fit_results.h"
 #include "hbt/histograms/raw_histograms.h"
@@ -38,7 +42,8 @@ namespace app {
  * channel and species requirements when HBT is enabled and is std::nullopt
  * when HBT is disabled.
  *
- * The two HBT optionals are engaged together. Event readers, event paths,
+ * The two HBT optionals are engaged together. flow_config is independently
+ * present only when the Flow module is enabled. Event readers, event paths,
  * subevent buffers, particle selection, emission-point resolution, pair
  * construction, and accumulation are intentionally absent from this startup
  * state.
@@ -48,6 +53,10 @@ struct AnalysisStartupState {
     std::optional<hbt::HBTConfig> hbt_config;  ///< Resolved HBT config.
     /// Resolved HBT startup requirements when HBT is enabled.
     std::optional<hbt::HBTStartupState> hbt_startup_state;
+    /// Independent Flow settings, absent when Flow is disabled.
+    std::optional<flow::FlowConfig> flow_config{};
+    /// Initial entropy and excentricity settings, if enabled.
+    std::optional<eccentricities::EccentricitiesConfig> eccentricities_config{};
 };
 
 /**
@@ -210,6 +219,10 @@ struct AnalysisRunSummary {
     std::optional<hbt::RawHistogramState> hbt_raw_histograms{};
     /// Post-sample histogram analysis, absent when HBT is disabled.
     std::optional<hbt::HistogramAnalysisState> hbt_histogram_analysis{};
+    /// Initial-state results (one entry per outer event), if available.
+    std::optional<eccentricities::EccentricitiesRunResults> eccentricities_results{};
+    /// Final Flow subevent results and entropy-bin statistics, when enabled.
+    std::optional<flow::FlowRunResults> flow_results{};
 };
 
 /**

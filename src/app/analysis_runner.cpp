@@ -7,6 +7,8 @@
 #include "app/analysis_runner.h"
 
 #include "app/hbt_config_gate.h"
+#include "app/flow_config_gate.h"
+#include "app/eccentricities_config_gate.h"
 #include "common/kinematics.h"
 #include "common/kinematics_validation.h"
 #include "config/run_config_loader.h"
@@ -25,6 +27,9 @@
 #include "input/afterburner_reader.h"
 #include "input/emission_point_resolver.h"
 #include "input/sampler_reader.h"
+#include "flow/processing/flow_particle_analysis.h"
+#include "flow/processing/flow_results.h"
+#include "flow/processing/flow_event_processor.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1073,6 +1078,9 @@ bool process_outer_event(
     HBTEventPreparationSummary& summary,
     hbt::HBTPairProcessingSummary& pair_summary,
     hbt::PairFrameConsumer& frame_consumer,
+    const flow::FlowConfig* flow_config,
+    std::optional<std::size_t> entropy_bin,
+    std::vector<flow::FlowSubeventRecord>& flow_rows,
     const std::atomic<bool>* cancellation,
     CompletionCallback&& completed
 ) {
@@ -1145,6 +1153,9 @@ bool process_outer_event(
             const bool subevent_empty = header->particle_count == 0U;
             event_empty = event_empty && subevent_empty;
             hbt::EventBuffers buffers;
+            // Do not construct Flow scratch state when the module is disabled.
+            std::optional<flow::QVectorAccumulator> flow_accumulator;
+            if (flow_config != nullptr) flow_accumulator.emplace();
             std::size_t accepted_in_subevent = 0U;
             std::optional<std::string> subevent_failure;
             HBTEventPreparationSummary subevent_preparation =
@@ -1163,6 +1174,9 @@ bool process_outer_event(
                             }
                         );
 
+                    if (flow_config != nullptr) {
+                        flow::accumulate_particle(*flow_accumulator, particle, *flow_config);
+                    }
                     if (subevent_failure.has_value()) {
                         continue;
                     }
@@ -1203,6 +1217,12 @@ bool process_outer_event(
                         buffers.add(std::move(accepted_particle));
                     }
                 }
+            }
+
+            if (flow_config != nullptr) {
+                const auto result = flow_accumulator->result();
+                flow_rows.push_back({outer_event_number, header->subevent_id,
+                                     entropy_bin, result.multiplicity, result.vn});
             }
 
             if (subevent_failure.has_value()) {
@@ -1302,6 +1322,7 @@ bool process_outer_event(
         }
         return true;
     } catch (const RecoverableEventFailure& error) {
+        flow_rows.clear();  // Discard all records from this incomplete outer event.
         summary = make_zero_preparation_summary(startup);
         pair_summary = make_zero_pair_summary(config, startup);
         ++summary.outer_events_processed;
@@ -1329,6 +1350,7 @@ struct EventProcessingOutputs {
     HBTEventPreparationSummary preparation;  ///< Ordered preparation summary.
     hbt::HBTPairProcessingSummary pairs;     ///< Ordered pair summary.
     hbt::RawHistogramState histograms;       ///< Complete reduced raw state.
+    std::vector<flow::FlowSubeventRecord> flow_rows;
 };
 
 /**
@@ -1343,6 +1365,8 @@ EventProcessingOutputs process_events_serial(
     const config::RunConfig& run_config,
     const hbt::HBTConfig& config,
     const hbt::HBTStartupState& startup,
+    const flow::FlowConfig* flow_config,
+    const eccentricities::EccentricitiesRunResults* eccentricities_results,
     AnalysisProgressObserver* progress
 ) {
     HBTEventPreparationSummary summary =
@@ -1352,6 +1376,7 @@ EventProcessingOutputs process_events_serial(
     hbt::RawHistogramState raw_histograms =
         hbt::make_zero_raw_histogram_state(config);
     std::size_t resolved_subevents = 0U;
+    std::vector<flow::FlowSubeventRecord> total_flow_rows;
 
     for (std::size_t event_index = 0U;
          event_index < run_config.number_of_events;
@@ -1368,6 +1393,7 @@ EventProcessingOutputs process_events_serial(
             local_histograms
         );
 
+        std::vector<flow::FlowSubeventRecord> event_flow_rows;
         const bool event_completed = process_outer_event(
             event_index + 1U,
             run_config,
@@ -1376,6 +1402,10 @@ EventProcessingOutputs process_events_serial(
             local_preparation,
             local_pairs,
             local_histogram_accumulator,
+            flow_config,
+            eccentricities_results ? eccentricities_results->events[event_index].entropy_bin
+                                   : std::nullopt,
+            event_flow_rows,
             nullptr,
             [&](std::size_t outer_event_number,
                 std::size_t subevent_number) {
@@ -1400,9 +1430,16 @@ EventProcessingOutputs process_events_serial(
             );
         }
 
+        total_flow_rows.insert(total_flow_rows.end(),
+                               event_flow_rows.begin(), event_flow_rows.end());
         const bool event_failed =
             local_preparation.events.front().status ==
             EventStatus::SkippedDueToEventFailure;
+        if (event_failed && flow_config != nullptr) {
+            throw std::runtime_error(
+                "Flow+HBT: event input failure prevents complete Flow analysis; "
+                "no event-level skip policy has been approved");
+        }
 
         accumulate_preparation_summary(
             summary,
@@ -1424,7 +1461,8 @@ EventProcessingOutputs process_events_serial(
     return {
         std::move(summary),
         std::move(pair_summary),
-        std::move(raw_histograms)
+        std::move(raw_histograms),
+        std::move(total_flow_rows)
     };
 }
 
@@ -1439,6 +1477,7 @@ EventProcessingOutputs process_events_serial(
 struct EventResult {
     HBTEventPreparationSummary preparation;  ///< Event-local preparation data.
     hbt::HBTPairProcessingSummary pairs;     ///< Event-local pair data.
+    std::vector<flow::FlowSubeventRecord> flow_rows;
 };
 
 /**
@@ -1514,6 +1553,8 @@ EventProcessingOutputs process_events_parallel(
     const config::RunConfig& run_config,
     const hbt::HBTConfig& config,
     const hbt::HBTStartupState& startup,
+    const flow::FlowConfig* flow_config,
+    const eccentricities::EccentricitiesRunResults* eccentricities_results,
     std::size_t worker_count,
     AnalysisProgressObserver* progress
 ) {
@@ -1557,7 +1598,8 @@ EventProcessingOutputs process_events_parallel(
 
                 EventResult local{
                     make_zero_preparation_summary(startup),
-                    make_zero_pair_summary(config, startup)
+                    make_zero_pair_summary(config, startup),
+                    {}
                 };
                 local.preparation.events.reserve(1U);
                 local.preparation.subevents.reserve(
@@ -1582,6 +1624,11 @@ EventProcessingOutputs process_events_parallel(
                     local.preparation,
                     local.pairs,
                     event_histogram_accumulator,
+                    flow_config,
+                    eccentricities_results ?
+                        eccentricities_results->events[event_index.value()].entropy_bin
+                        : std::nullopt,
+                    local.flow_rows,
                     &cancellation,
                     [&](std::size_t, std::size_t) {
                         if (progress != nullptr) {
@@ -1605,6 +1652,11 @@ EventProcessingOutputs process_events_parallel(
                 const bool event_failed =
                     local.preparation.events.front().status ==
                     EventStatus::SkippedDueToEventFailure;
+                if (event_failed && flow_config != nullptr) {
+                    throw std::runtime_error(
+                        "Flow+HBT: event input failure prevents complete Flow analysis; "
+                        "no event-level skip policy has been approved");
+                }
                 if (!event_failed) {
                     hbt::accumulate_raw_histogram_state(
                         config,
@@ -1692,6 +1744,7 @@ EventProcessingOutputs process_events_parallel(
     summary.subevents.reserve(total_subevent_count(run_config));
     pair_summary.subevents.reserve(total_subevent_count(run_config));
 
+    std::vector<flow::FlowSubeventRecord> total_flow_rows;
     for (std::size_t event_index = 0U;
          event_index < event_results.size();
          ++event_index) {
@@ -1709,6 +1762,9 @@ EventProcessingOutputs process_events_parallel(
             pair_summary,
             std::move(event_results[event_index]->pairs)
         );
+        auto& event_rows = event_results[event_index]->flow_rows;
+        total_flow_rows.insert(total_flow_rows.end(),
+                               event_rows.begin(), event_rows.end());
     }
 
     hbt::RawHistogramState raw_histograms =
@@ -1724,9 +1780,102 @@ EventProcessingOutputs process_events_parallel(
     return {
         std::move(summary),
         std::move(pair_summary),
-        std::move(raw_histograms)
+        std::move(raw_histograms),
+        std::move(total_flow_rows)
     };
 }
+/** Process independent outer events in canonical result order. */
+std::vector<flow::FlowSubeventRecord> process_flow_only(
+    const config::RunConfig& run_config,
+    const flow::FlowConfig& flow_config,
+    const eccentricities::EccentricitiesRunResults& ecc,
+    std::size_t worker_count,
+    AnalysisProgressObserver* progress) {
+    std::vector<std::optional<std::vector<flow::FlowSubeventRecord>>> slots(
+        run_config.number_of_events);
+    if (worker_count == 1U) {
+        std::size_t completed_count = 0;
+        for (std::size_t i = 0; i < slots.size(); ++i) {
+            slots[i] = flow::process_flow_event(afterburner_path(
+                outer_event_directory(run_config.events_path, i + 1)),
+                i + 1, run_config.number_of_subevents,
+                ecc.events[i].entropy_bin, flow_config, [&](std::size_t event_id, std::size_t subevent_id) {
+                    ++completed_count;
+                    if (progress) progress->subevent_completed(
+                        completed_count, event_id, subevent_id);
+                });
+        }
+    } else {
+        std::atomic<std::size_t> next_event{0};
+        std::atomic<bool> cancellation{false};
+        std::mutex exception_mutex;
+        std::exception_ptr first_exception;
+        ParallelProgressState progress_state;
+        std::vector<std::thread> threads;
+        threads.reserve(worker_count);
+        const auto worker = [&] {
+            try {
+                while (!cancellation.load(std::memory_order_acquire)) {
+                    const auto i = claim_next_event(next_event, slots.size());
+                    if (!i) break;
+                    slots[*i] = flow::process_flow_event(
+                        afterburner_path(outer_event_directory(
+                            run_config.events_path, *i + 1)),
+                        *i + 1, run_config.number_of_subevents,
+                        ecc.events[*i].entropy_bin, flow_config,
+                        [&](std::size_t, std::size_t) {
+                            if (progress) {
+                                static_cast<void>(progress_state.publish(cancellation));
+                            }
+                        });
+                }
+            } catch (...) {
+                const std::lock_guard<std::mutex> lock(exception_mutex);
+                if (!first_exception) first_exception = std::current_exception();
+                cancellation.store(true, std::memory_order_release);
+                progress_state.cancel();
+            }
+            progress_state.worker_finished();
+        };
+        try {
+            for (std::size_t i = 0; i < worker_count; ++i) threads.emplace_back(worker);
+        } catch (...) {
+            cancellation.store(true, std::memory_order_release);
+            progress_state.cancel();
+            join_workers(threads);
+            throw;
+        }
+        try {
+            if (progress) {
+                std::size_t reported = 0;
+                while (true) {
+                    const auto snapshot = progress_state.wait_for_change(reported, worker_count);
+                    while (reported < snapshot.completed_subevents) {
+                        ++reported;
+                        const auto position = canonical_progress_position(
+                            reported, run_config.number_of_subevents);
+                        progress->subevent_completed(reported, position.first, position.second);
+                    }
+                    if (snapshot.cancelled || snapshot.finished_workers == worker_count) break;
+                }
+            }
+        } catch (...) {
+            cancellation.store(true, std::memory_order_release);
+            progress_state.cancel();
+            join_workers(threads);
+            throw;
+        }
+        join_workers(threads);
+        if (first_exception) std::rethrow_exception(first_exception);
+    }
+    std::vector<flow::FlowSubeventRecord> rows;
+    for (auto& slot : slots) {
+        if (!slot) throw std::logic_error("Flow: missing completed event result");
+        rows.insert(rows.end(), slot->begin(), slot->end());
+    }
+    return rows;
+}
+
 }  // namespace
 
 AnalysisRunner::AnalysisRunner(
@@ -1741,6 +1890,12 @@ AnalysisStartupState AnalysisRunner::prepare_startup() const {
     std::optional<hbt::HBTConfig> hbt_config =
         load_hbt_config_if_enabled(run_config);
 
+    std::optional<flow::FlowConfig> flow_config =
+        load_flow_config_if_enabled(run_config);
+
+    std::optional<eccentricities::EccentricitiesConfig> eccentricities_config =
+        load_eccentricities_config_if_enabled(run_config);
+
     std::optional<hbt::HBTStartupState> hbt_startup_state;
 
     if (hbt_config.has_value()) {
@@ -1751,7 +1906,9 @@ AnalysisStartupState AnalysisRunner::prepare_startup() const {
     return AnalysisStartupState{
         std::move(run_config),
         std::move(hbt_config),
-        std::move(hbt_startup_state)
+        std::move(hbt_startup_state),
+        std::move(flow_config),
+        std::move(eccentricities_config)
     };
 }
 
@@ -1760,13 +1917,65 @@ AnalysisRunSummary AnalysisRunner::run(
 ) const {
     AnalysisStartupState startup = prepare_startup();
 
+    if (progress != nullptr &&
+        (startup.run_config.hbt_enabled || startup.run_config.flow_enabled)) {
+        progress->configure_modules(
+            startup.run_config.hbt_enabled,
+            startup.run_config.flow_enabled,
+            startup.run_config.eccentricities_enabled
+        );
+        progress->begin(
+            startup.run_config.number_of_events,
+            total_subevent_count(startup.run_config)
+        );
+    }
+
+    // Initial entropy and eccentricities are calculated once per outer event.
+    std::optional<eccentricities::EccentricitiesRunResults> eccentricities_results;
+    if (startup.run_config.eccentricities_enabled) {
+        if (!startup.eccentricities_config.has_value()) {
+            throw std::logic_error(
+                "AnalysisRunner: enabled Eccentricities configuration is incomplete");
+        }
+        eccentricities_results = eccentricities::analyze_eccentricities_run(
+            startup.run_config.events_path,
+            startup.run_config.number_of_events,
+            *startup.eccentricities_config,
+            [progress](std::size_t completed, std::size_t event_number) {
+                if (progress != nullptr) {
+                    progress->eccentricities_event_completed(
+                        completed, event_number
+                    );
+                }
+            });
+        if (eccentricities_results->has_unresolved_invalid_events) {
+            // Do not make an unapproved skip/abort policy appear as successful
+            // statistical output. No results are published from this path.
+            throw std::runtime_error(
+                "Eccentricities: invalid Hydro event input; "
+                "run-level recovery policy remains undefined");
+        }
+    }
+
     if (!startup.run_config.hbt_enabled) {
+        std::optional<flow::FlowRunResults> flow_results;
+        if (startup.run_config.flow_enabled) {
+            if (!startup.flow_config || !eccentricities_results) {
+                throw std::logic_error("Flow: missing enabled module startup");
+            }
+            auto rows = process_flow_only(startup.run_config, *startup.flow_config,
+                *eccentricities_results, effective_worker_count(startup.run_config), progress);
+            flow_results = flow::finalize_flow_results(
+                std::move(rows), *eccentricities_results);
+            if (progress) {
+                progress->begin_postprocessing();
+                progress->analysis_complete();
+            }
+        }
         return AnalysisRunSummary{
-            std::move(startup),
-            std::nullopt,
-            std::nullopt,
-            std::nullopt,
-            std::nullopt
+            std::move(startup), std::nullopt, std::nullopt,
+            std::nullopt, std::nullopt, std::move(eccentricities_results),
+            std::move(flow_results)
         };
     }
 
@@ -1777,31 +1986,22 @@ AnalysisRunSummary AnalysisRunner::run(
         );
     }
 
-    const std::size_t total_subevents =
-        total_subevent_count(startup.run_config);
-
-    if (progress != nullptr) {
-        progress->begin(
-            startup.run_config.number_of_events,
-            total_subevents
-        );
-    }
-
     const std::size_t worker_count =
         effective_worker_count(startup.run_config);
+    const flow::FlowConfig* flow_config_ptr = startup.flow_config
+        ? &*startup.flow_config : nullptr;
+    const eccentricities::EccentricitiesRunResults* eccentricities_ptr =
+        eccentricities_results ? &*eccentricities_results : nullptr;
     EventProcessingOutputs processing = worker_count == 1U
         ? process_events_serial(
-              startup.run_config,
-              startup.hbt_config.value(),
-              startup.hbt_startup_state.value(),
-              progress
+              startup.run_config, startup.hbt_config.value(),
+              startup.hbt_startup_state.value(), flow_config_ptr,
+              eccentricities_ptr, progress
           )
         : process_events_parallel(
-              startup.run_config,
-              startup.hbt_config.value(),
-              startup.hbt_startup_state.value(),
-              worker_count,
-              progress
+              startup.run_config, startup.hbt_config.value(),
+              startup.hbt_startup_state.value(), flow_config_ptr,
+              eccentricities_ptr, worker_count, progress
           );
 
     if (progress != nullptr) {
@@ -1817,12 +2017,20 @@ AnalysisRunSummary AnalysisRunner::run(
         progress->analysis_complete();
     }
 
+    std::optional<flow::FlowRunResults> flow_results;
+    if (flow_config_ptr != nullptr) {
+        flow_results = flow::finalize_flow_results(
+            std::move(processing.flow_rows), *eccentricities_results);
+    }
+
     return AnalysisRunSummary{
         std::move(startup),
         std::move(processing.preparation),
         std::move(processing.pairs),
         std::move(processing.histograms),
-        std::move(fit_results)
+        std::move(fit_results),
+        std::move(eccentricities_results),
+        std::move(flow_results)
     };
 }
 

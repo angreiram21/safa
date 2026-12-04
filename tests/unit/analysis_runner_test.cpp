@@ -257,6 +257,64 @@ bool verify_disabled_hbt_builds_global_startup_only() {
 }
 
 /**
+ * @brief Flow requests with missing Hydro input must fail explicitly.
+ *
+ * Full Flow analysis now requires valid out3D input for entropy binning.
+ */
+bool verify_missing_hydro_fails_explicitly() {
+    const std::filesystem::path main_path =
+        test_directory() / "flow_pending_main.yaml";
+
+    const std::filesystem::path flow_path =
+        test_directory() / "valid_flow.yaml";
+    const std::string flow_yaml =
+        "flow_reference_particles:\n"
+        "  charge: charged\n"
+        "  longitudinal_variable: pseudorapidity\n"
+        "  longitudinal_abs_max: 0.8\n"
+        "  pt_min_gev: 0.2\n"
+        "  pt_max_gev: 3.0\n";
+    if (!write_text_file(flow_path, flow_yaml)) {
+        return false;
+    }
+
+    const std::string main_config =
+        "events_path: \"missing_events\"\n"
+        "output_path: \"output\"\n"
+        "number_of_events: 2\n"
+        "number_of_subevents: 3\n"
+        "hbt_enabled: false\n"
+        "flow_enabled: true\n"
+        "flow_config_path: \"valid_flow.yaml\"\n"
+        "eccentricities_enabled: true\n"
+        "eccentricities_config_path: \"valid_eccentricities.yaml\"\n";
+
+    if (!write_text_file(main_path, main_config)) {
+        return false;
+    }
+    if (!write_text_file(test_directory() / "valid_eccentricities.yaml",
+        "eccentricities:\n"
+        "  eta_abs_max: 0.5\n"
+        "  entropy_s_min: 0.0\n"
+        "  entropy_s_max: 20000.0\n"
+        "  entropy_bin_width: 100.0\n")) return false;
+
+    try {
+        static_cast<void>(app::AnalysisRunner(main_path).run());
+    } catch (const std::runtime_error& exception) {
+        return std::string(exception.what()).find(
+            "Eccentricities: invalid Hydro event input"
+        ) != std::string::npos;
+    } catch (const std::exception&) {
+        return false;
+    }
+
+    std::cerr
+        << "analysis_runner_test: missing Hydro input silently completed.\n";
+    return false;
+}
+
+/**
  * @brief Verify enabled HBT is loaded before startup requirements are derived.
  *
  * @return true when HBTConfig and its derived HBTStartupState are both
@@ -556,6 +614,10 @@ int main() {
     bool success = true;
 
     if (!verify_disabled_hbt_builds_global_startup_only()) {
+        success = false;
+    }
+
+    if (!verify_missing_hydro_fails_explicitly()) {
         success = false;
     }
 

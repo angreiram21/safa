@@ -51,6 +51,11 @@ namespace config {
      *
      * When HBT is disabled, the HBT configuration file must not be loaded or
      * parsed.
+     *
+     * Flow is controlled by flow_enabled (default false) and must have the
+     * same activation state as Eccentricities. HBT remains independent.
+     * When Flow is enabled, flow_config_path must be present; loading that
+     * scientific configuration belongs to Flow, not this global object.
      */
     struct RunConfig {
         /// Resolved directory containing the outer-event directories.
@@ -67,6 +72,14 @@ namespace config {
         std::optional<std::filesystem::path> hbt_config_path;
         /// Requested Phase-8 outer-event worker count; zero means automatic.
         std::size_t threads{1U};
+        /// Whether the independent Flow module is requested (off by default).
+        bool flow_enabled{false};
+        /// Resolved Flow scientific-configuration path, when supplied.
+        std::optional<std::filesystem::path> flow_config_path{};
+        /// Eccentricities and Flow must always share their enabled state.
+        bool eccentricities_enabled{false};
+        /// Eccentricities scientific configuration, when provided.
+        std::optional<std::filesystem::path> eccentricities_config_path{};
     };
 
 }  // namespace config

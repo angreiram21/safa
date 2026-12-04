@@ -23,7 +23,37 @@ public:
     virtual ~AnalysisProgressObserver() = default;
 
     /**
-     * @brief Start progress reporting for an enabled-HBT run.
+     * @brief Select the active scientific modules before starting progress.
+     *
+     * The default implementation preserves compatibility with existing
+     * progress observers that only report shared subevent completion.
+     */
+    virtual void configure_modules(
+        bool hbt_enabled,
+        bool flow_enabled,
+        bool eccentricities_enabled
+    ) {
+        static_cast<void>(hbt_enabled);
+        static_cast<void>(flow_enabled);
+        static_cast<void>(eccentricities_enabled);
+    }
+
+    /**
+     * @brief Report one completed hydrodynamic event in Eccentricities.
+     *
+     * The caller sends this on the orchestration thread. It must never be
+     * interpreted as a SMASH subevent completion.
+     */
+    virtual void eccentricities_event_completed(
+        std::size_t completed_events,
+        std::size_t outer_event_number
+    ) {
+        static_cast<void>(completed_events);
+        static_cast<void>(outer_event_number);
+    }
+
+    /**
+     * @brief Start progress reporting for the active scientific modules.
      * @param total_events Configured number of outer events.
      * @param total_subevents Total configured subevents across all events.
      */

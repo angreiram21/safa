@@ -41,6 +41,12 @@ namespace {
         std::optional<bool> hbt_enabled;
         /// Raw configured HBT configuration path when present.
         std::optional<std::string> hbt_config_path;
+        /// Raw configured Flow activation flag when present.
+        std::optional<bool> flow_enabled;
+        /// Raw configured Flow configuration path when present.
+        std::optional<std::string> flow_config_path;
+        std::optional<bool> eccentricities_enabled;
+        std::optional<std::string> eccentricities_config_path;
     };
 
     /**
@@ -208,6 +214,44 @@ namespace {
     }
 
     /**
+     * @brief Parse the optional flow_enabled YAML boolean.
+     *
+     * @throws std::runtime_error If the value is not a YAML boolean scalar.
+     */
+    bool parse_flow_enabled(const YAML::Node& node) {
+        if (!node.IsScalar()) {
+            throw std::runtime_error(
+                "run configuration entry 'flow_enabled' "
+                "must be a YAML boolean scalar"
+            );
+        }
+
+        try {
+            return node.as<bool>();
+        } catch (const YAML::Exception&) {
+            throw std::runtime_error(
+                "run configuration entry 'flow_enabled' "
+                "must be a YAML boolean scalar"
+            );
+        }
+    }
+
+    bool parse_eccentricities_enabled(const YAML::Node& node) {
+        if (!node.IsScalar()) {
+            throw std::runtime_error(
+                "run configuration entry 'eccentricities_enabled' must be a YAML boolean scalar"
+            );
+        }
+        try {
+            return node.as<bool>();
+        } catch (const YAML::Exception&) {
+            throw std::runtime_error(
+                "run configuration entry 'eccentricities_enabled' must be a YAML boolean scalar"
+            );
+        }
+    }
+
+    /**
      * @brief Parse one required or optional non-empty configured path.
      *
      * @param node YAML node containing the configured path.
@@ -250,7 +294,8 @@ namespace {
      *
      * The current global configuration contract recognizes events_path,
      * output_path, number_of_events, number_of_subevents, threads,
-     * hbt_enabled, and hbt_config_path.
+     * hbt_enabled, hbt_config_path, flow_enabled, flow_config_path,
+     * eccentricities_enabled, and eccentricities_config_path.
      * Unknown keys, duplicate occurrences, and non-scalar keys are rejected.
      *
      * Required-entry and conditional-entry relationships are validated after
@@ -396,6 +441,53 @@ namespace {
                 continue;
             }
 
+            if (key == "flow_enabled") {
+                if (entries.flow_enabled.has_value()) {
+                    throw std::runtime_error(
+                        "run configuration contains duplicate key "
+                        "'flow_enabled'"
+                    );
+                }
+                entries.flow_enabled = parse_flow_enabled(entry.second);
+                continue;
+            }
+
+            if (key == "flow_config_path") {
+                if (entries.flow_config_path.has_value()) {
+                    throw std::runtime_error(
+                        "run configuration contains duplicate key "
+                        "'flow_config_path'"
+                    );
+                }
+                entries.flow_config_path = parse_nonempty_path(
+                    entry.second,
+                    "flow_config_path"
+                );
+                continue;
+            }
+
+            if (key == "eccentricities_enabled") {
+                if (entries.eccentricities_enabled.has_value()) {
+                    throw std::runtime_error(
+                        "run configuration contains duplicate key 'eccentricities_enabled'"
+                    );
+                }
+                entries.eccentricities_enabled = parse_eccentricities_enabled(entry.second);
+                continue;
+            }
+
+            if (key == "eccentricities_config_path") {
+                if (entries.eccentricities_config_path.has_value()) {
+                    throw std::runtime_error(
+                        "run configuration contains duplicate key 'eccentricities_config_path'"
+                    );
+                }
+                entries.eccentricities_config_path = parse_nonempty_path(
+                    entry.second, "eccentricities_config_path"
+                );
+                continue;
+            }
+
             throw std::runtime_error(
                 "run configuration contains unknown key '" +
                 key +
@@ -439,8 +531,9 @@ namespace {
      *
      * events_path, output_path, number_of_events, number_of_subevents, and
      * hbt_enabled are required. threads is optional and defaults to one.
-     * hbt_config_path is additionally required when
-     * HBT is enabled.
+     * flow_enabled is optional and defaults to false.
+     * hbt_config_path is additionally required when HBT is enabled.
+     * flow_config_path is additionally required when Flow is enabled.
      * If an HBT path is provided while HBT is disabled, it remains available
      * in RunConfig but no HBT configuration file is opened here.
      *
@@ -508,6 +601,32 @@ namespace {
             );
         }
 
+        if (entries.flow_enabled.value_or(false) !=
+            entries.eccentricities_enabled.value_or(false)) {
+            throw std::runtime_error(
+                "run configuration requires flow_enabled and "
+                "eccentricities_enabled to have the same value"
+            );
+        }
+
+        if (entries.eccentricities_enabled.value_or(false) &&
+            !entries.eccentricities_config_path.has_value()) {
+            throw std::runtime_error(
+                "run configuration is missing 'eccentricities_config_path' "
+                "while Eccentricities is enabled"
+            );
+        }
+
+        if (
+            entries.flow_enabled.value_or(false) &&
+            !entries.flow_config_path.has_value()
+        ) {
+            throw std::runtime_error(
+                "run configuration is missing required entry "
+                "'flow_config_path' while Flow is enabled"
+            );
+        }
+
         const std::filesystem::path resolved_events_path =
             resolve_configured_path(
                 run_config_path,
@@ -529,6 +648,22 @@ namespace {
                 );
         }
 
+        std::optional<std::filesystem::path> resolved_flow_config_path;
+
+        if (entries.flow_config_path.has_value()) {
+            resolved_flow_config_path = resolve_configured_path(
+                run_config_path,
+                entries.flow_config_path.value()
+            );
+        }
+
+        std::optional<std::filesystem::path> resolved_eccentricities_config_path;
+        if (entries.eccentricities_config_path.has_value()) {
+            resolved_eccentricities_config_path = resolve_configured_path(
+                run_config_path, entries.eccentricities_config_path.value()
+            );
+        }
+
         return RunConfig{
             resolved_events_path,
             resolved_output_path,
@@ -536,7 +671,11 @@ namespace {
             entries.number_of_subevents.value(),
             entries.hbt_enabled.value(),
             resolved_hbt_config_path,
-            entries.threads.value_or(1U)
+            entries.threads.value_or(1U),
+            entries.flow_enabled.value_or(false),
+            resolved_flow_config_path,
+            entries.eccentricities_enabled.value_or(false),
+            resolved_eccentricities_config_path
         };
     }
 

@@ -1,0 +1,18 @@
+# SAFA Eccentricities: compute S_lf and epsilon_1 .. epsilon_4 from
+# Hydro/out3D.dat at tau0, once per outer hydrodynamic event.
+# Entropy bins are shared with Flow, which inherits each event's bin.
+# No percentile classification is performed.
+eccentricities:
+  # Include cells satisfying |eta_s| <= eta_abs_max (inclusive).
+  # eta_s is SPACETIME rapidity, not final-particle pseudorapidity.
+  eta_abs_max: 0.5
+  # Minimum and maximum absolute S_lf values used to build entropy bins.
+  # Lower endpoints are inclusive; upper endpoints are exclusive, except
+  # for the final bin, whose upper endpoint is inclusive.
+  # The original vhlle-fluidization code builds bins as low + width until
+  # low >= max; if the range is not divisible by width, the final bin may
+  # extend beyond entropy_s_max. This behavior is preserved exactly.
+  # These numbers are examples, not approved physics cut values.
+  entropy_s_min: 0.0
+  entropy_s_max: 20000.0
+  entropy_bin_width: 100.0

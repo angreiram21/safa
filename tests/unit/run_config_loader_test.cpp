@@ -144,7 +144,10 @@ namespace {
         bool expected_hbt_enabled,
         const std::optional<std::filesystem::path>&
             expected_hbt_config_path,
-        std::size_t expected_threads = 1U
+        std::size_t expected_threads = 1U,
+        bool expected_flow_enabled = false,
+        const std::optional<std::filesystem::path>&
+            expected_flow_config_path = std::nullopt
     ) {
         if (!write_test_file(path, contents)) {
             return false;
@@ -216,6 +219,14 @@ namespace {
                     << "run_config_loader_test: "
                     << test_name
                     << " produced the wrong hbt_config_path.\n";
+                return false;
+            }
+
+            if (run_config.flow_enabled != expected_flow_enabled ||
+                run_config.flow_config_path != expected_flow_config_path) {
+                std::cerr
+                    << "run_config_loader_test: " << test_name
+                    << " produced incorrect Flow controls.\n";
                 return false;
             }
 
@@ -1261,6 +1272,124 @@ namespace {
         );
     }
 
+    /**
+     * @brief Verify Flow can be requested without HBT, with a relative path.
+     * The target flow.yaml deliberately does not exist: the global loader
+     * must only resolve its name, not open its contents.
+     */
+    bool verify_flow_only_relative_path() {
+        return verify_valid_config(
+            "Flow enabled, HBT disabled",
+            test_directory() / "flow_only.yaml",
+            "events_path: \"events\"\n"
+            "output_path: \"output\"\n"
+            "number_of_events: 2\n"
+            "number_of_subevents: 3\n"
+            "hbt_enabled: false\n"
+            "flow_enabled: true\n"
+            "flow_config_path: \"flow.yaml\"\n",
+            test_directory() / "events",
+            test_directory() / "output",
+            2U,
+            3U,
+            false,
+            std::nullopt,
+            1U,
+            true,
+            test_directory() / "flow.yaml"
+        );
+    }
+
+    /** @brief Verify Flow and HBT paths resolve independently. */
+    bool verify_both_modules_enabled() {
+        return verify_valid_config(
+            "both modules enabled",
+            test_directory() / "both_enabled.yaml",
+            "events_path: \"events\"\n"
+            "output_path: \"output\"\n"
+            "number_of_events: 1\n"
+            "number_of_subevents: 5\n"
+            "hbt_enabled: true\n"
+            "hbt_config_path: \"hbt.yaml\"\n"
+            "flow_enabled: true\n"
+            "flow_config_path: \"/tmp/safa-flow-input.yaml\"\n",
+            test_directory() / "events",
+            test_directory() / "output",
+            1U,
+            5U,
+            true,
+            test_directory() / "hbt.yaml",
+            1U,
+            true,
+            std::filesystem::path{"/tmp/safa-flow-input.yaml"}
+        );
+    }
+
+    /** @brief Verify disabled Flow can retain a nonexistent configured path. */
+    bool verify_flow_disabled_with_path() {
+        return verify_valid_config(
+            "Flow disabled path",
+            test_directory() / "flow_disabled.yaml",
+            "events_path: \"events\"\n"
+            "output_path: \"output\"\n"
+            "number_of_events: 1\n"
+            "number_of_subevents: 1\n"
+            "hbt_enabled: false\n"
+            "flow_enabled: false\n"
+            "flow_config_path: \"nonexistent_flow.yaml\"\n",
+            test_directory() / "events",
+            test_directory() / "output",
+            1U,
+            1U,
+            false,
+            std::nullopt,
+            1U,
+            false,
+            test_directory() / "nonexistent_flow.yaml"
+        );
+    }
+
+    /** @brief Verify strict validation of Flow activation and path entries. */
+    bool verify_flow_invalid_entries() {
+        const std::string base =
+            "events_path: \"events\"\n"
+            "output_path: \"output\"\n"
+            "number_of_events: 1\n"
+            "number_of_subevents: 1\n"
+            "hbt_enabled: false\n";
+        return
+            verify_runtime_error(
+                "Flow missing path", test_directory() / "flow_missing.yaml",
+                base + "flow_enabled: true\n"
+            ) &&
+            verify_runtime_error(
+                "Flow invalid flag", test_directory() / "flow_invalid.yaml",
+                base + "flow_enabled: maybe\n"
+                "flow_config_path: \"flow.yaml\"\n"
+            ) &&
+            verify_runtime_error(
+                "Flow non-scalar flag", test_directory() / "flow_list.yaml",
+                base + "flow_enabled: [true]\n"
+            ) &&
+            verify_runtime_error(
+                "Flow duplicate flag", test_directory() / "flow_dup.yaml",
+                base + "flow_enabled: false\nflow_enabled: true\n"
+            ) &&
+            verify_runtime_error(
+                "Flow duplicate path", test_directory() / "flow_path_dup.yaml",
+                base + "flow_config_path: \"a.yaml\"\n"
+                "flow_config_path: \"b.yaml\"\n"
+            ) &&
+            verify_runtime_error(
+                "Flow empty path", test_directory() / "flow_empty_path.yaml",
+                base + "flow_config_path: \"\"\n"
+            ) &&
+            verify_runtime_error(
+                "Flow non-scalar path", test_directory() / "flow_bad_path.yaml",
+                base + "flow_config_path: [flow.yaml]\n"
+            );
+    }
+
 }  // namespace
 
 /**
@@ -1274,6 +1403,13 @@ int main() {
     }
 
     bool success = true;
+
+    if (!verify_flow_only_relative_path() ||
+        !verify_both_modules_enabled() ||
+        !verify_flow_disabled_with_path() ||
+        !verify_flow_invalid_entries()) {
+        success = false;
+    }
 
     if (!verify_relative_events_path()) {
         success = false;
@@ -1461,6 +1597,42 @@ int main() {
 
     if (!verify_empty_hbt_config_path()) {
         success = false;
+    }
+
+
+    // Flow/Eccentricities must be enabled/disabled together, with separate paths.
+    {
+        const std::filesystem::path path=test_directory()/"module_pair.yaml";
+        const std::string common=R"(events_path: events
+output_path: output
+number_of_events: 1
+number_of_subevents: 2
+hbt_enabled: false
+)";
+        if (!write_test_file(path,common+
+            "flow_enabled: true\neccentricities_enabled: false\n"
+            "flow_config_path: flow.yaml\n")) success=false;
+        else {
+            try {static_cast<void>(config::load_run_config(path));success=false;}
+            catch(const std::runtime_error&) {}
+        }
+        if (!write_test_file(path,common+
+            "flow_enabled: false\neccentricities_enabled: true\n"
+            "eccentricities_config_path: eccentricities.yaml\n")) success=false;
+        else {
+            try {static_cast<void>(config::load_run_config(path));success=false;}
+            catch(const std::runtime_error&) {}
+        }
+        if (!write_test_file(path,common+
+            "flow_enabled: true\neccentricities_enabled: true\n"
+            "flow_config_path: flow.yaml\n"
+            "eccentricities_config_path: eccentricities.yaml\n")) success=false;
+        else {
+            try {const auto cfg=config::load_run_config(path);
+                if (!cfg.flow_enabled || !cfg.eccentricities_enabled ||
+                    !cfg.eccentricities_config_path.has_value()) success=false;}
+            catch(const std::exception&) {success=false;}
+        }
     }
 
     cleanup_test_directory();

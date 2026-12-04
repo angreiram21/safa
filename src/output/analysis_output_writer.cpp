@@ -5,6 +5,8 @@
 
 #include "output/analysis_output_writer.h"
 #include "output/hbt_production_output.h"
+#include "eccentricities/output/eccentricities_csv_writer.h"
+#include "flow/output/flow_csv_writer.h"
 
 #include "hbt/channels/channel_catalog.h"
 #include "hbt/species/species.h"
@@ -984,6 +986,15 @@ void write_production_output(
         result,
         result.startup.run_config.output_path
     );
+    if (result.eccentricities_results.has_value()) {
+        eccentricities::write_eccentricities_csv(
+            result.eccentricities_results.value(),
+            result.startup.run_config.output_path);
+    }
+    if (result.flow_results.has_value()) {
+        flow::write_flow_csv(*result.flow_results,
+                             result.startup.run_config.output_path);
+    }
 }
 
 }  // namespace output

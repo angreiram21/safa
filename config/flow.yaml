@@ -1,0 +1,23 @@
+# SAFA Flow module: acceptance of INDIVIDUAL SMASH particles.
+# The Flow and Eccentricities modules must be enabled together in main.yaml.
+# The Flow implementation must always reject photons (PDG=22).
+# The fixed harmonic orders are n=1,2,3,4.
+# The approved observable per valid subevent is v_n=|Q_n|/M.
+# Each subevent contributes with weight 1 to its entropy-bin mean.
+# No two-particle cumulants, pair weights, percentiles or v_n second moments.
+# Example numerical cuts; choose them for the intended physics analysis.
+flow_reference_particles:
+  # Allowed values: "charged" (q!=0), "neutral" (q==0), "all" (any charge).
+  # Photons are excluded in ALL cases.
+  charge: "all"
+  # Allowed values: "rapidity" (y), "pseudorapidity" (eta).
+  longitudinal_variable: "rapidity"
+  # Absolute longitudinal cut; dimensionless and strictly positive.
+  longitudinal_abs_max: 0.5
+  # Kinematic cuts are strict: pt_min < pT < pt_max and
+  # |longitudinal variable| < longitudinal_abs_max.
+  # Particles exactly on a cut boundary are ignored without an error.
+  # Lower and upper pT limits in GeV. Require 0 <= min < max.
+  # pT=0 is always excluded because its azimuthal angle is undefined.
+  pt_min_gev: 0.
+  pt_max_gev: 100000.0

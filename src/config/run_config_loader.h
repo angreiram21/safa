@@ -28,7 +28,7 @@ namespace config {
      *
      * At the current stage, the recognized entries are events_path,
      * output_path, number_of_events, number_of_subevents, hbt_enabled, and
-     * hbt_config_path.
+     * hbt_config_path, threads, flow_enabled, and flow_config_path.
      *
      * events_path is required and must be a non-empty scalar. It identifies the
      * directory containing the outer event directories. A relative events_path
@@ -59,6 +59,11 @@ namespace config {
      * When hbt_enabled is false, hbt_config_path is optional. If present, it is
      * resolved in the same way, but the HBT configuration file is not loaded or
      * parsed by this operation.
+     *
+     * flow_enabled is optional and defaults to false for backward
+     * compatibility. When true, flow_config_path is required and resolved
+     * relative to the main YAML file, exactly like hbt_config_path. The
+     * global loader never opens the Flow scientific configuration file.
      *
      * This operation resolves only the global run configuration. It does not
      * enumerate event directories, open event input files, load or interpret
