@@ -38,8 +38,8 @@ hbt_particle_acceptance:
       pt_max_gev: 10000.0
 
 # Pair ordering for identical particles only.
-# "unique": process each pair once (i < j). Default.
-# "ordered": process both orientations (i != j).
+# "unique": process each pair once (i < j). Default. N(N-1)/2
+# "ordered": process both orientations (i != j). N(N-1)
 # Self-pairs (i == j) are always excluded.
 # Pair formation occurs after particle shuffling.
 identical_pair_ordering: "unique"
